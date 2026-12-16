@@ -1,0 +1,177 @@
+"""Owner interface for tasks, results, and scheduler notifications."""
+
+import json
+from pathlib import Path
+from typing import Annotated
+
+from ai_crontab import core, model
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
+
+from tobbyinbox import scheduling as jobs
+from tobbyinbox.browser import profile_path
+from tobbyinbox.scripts import ScriptRegistry
+
+templates = Jinja2Templates(directory=Path(__file__).with_name("templates"))
+
+
+class TaskForm(BaseModel):
+    name: str = ""
+    schedule: str = ""
+    prompt: str = ""
+    script: str = ""
+    revision: int | None = None
+    url: str = ""
+    arguments: str = "{}"
+    notify: bool = False
+
+    @classmethod
+    def from_task(cls, task: model.Task) -> "TaskForm":
+        job = jobs.BrowserJob.decode(task.prompt)
+        if job:
+            return cls(
+                name=task.name, schedule=task.schedule, script=job.name, revision=job.revision,
+                url=job.url, arguments=json.dumps(job.arguments), notify=job.notify,
+            )
+        return cls(name=task.name, schedule=task.schedule, prompt=task.prompt)
+
+    def execution(self, cfg) -> str:
+        inputs = json.loads(self.arguments) if self.script else None
+        return jobs.task_prompt(
+            cfg=cfg, prompt=self.prompt, name=self.script, revision=self.revision, url=self.url,
+            arguments=inputs, profile=profile_path("inbox", "main").name, notify=self.notify,
+        )
+
+
+def same_origin(request: Request) -> None:
+    if request.headers.get("origin") != str(request.base_url).rstrip("/"):
+        raise HTTPException(403, "This action must come from TobbyInbox.")
+
+
+def render(request: Request, cfg, section: str, **context):
+    runs, seen, unread_notes = jobs.inbox_state(cfg)
+    return templates.TemplateResponse(
+        request,
+        "schedule.html",
+        {
+            "section": section, "runs": runs, "seen": seen, "notes_count": unread_notes,
+            "results_count": sum(run.id not in seen for run, _ in runs), **context,
+        },
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},
+    )
+
+
+def editor(request: Request, cfg, fields: TaskForm, *, task_id=None, error=None):
+    registry = ScriptRegistry(cfg.root.parent / "scripts.sqlite3")
+    return render(
+        request, cfg, "edit", fields=fields, task_id=task_id, error=error,
+        scripts=registry.list(),
+    )
+
+
+def task_or_404(cfg, task_id):
+    try:
+        return jobs.get_task(cfg, task_id)
+    except core.TaskNotFound as error:
+        raise HTTPException(404, "Task not found.") from error
+
+
+def schedule_router(require_owner) -> APIRouter:
+    router = APIRouter(prefix="/schedule", dependencies=[Depends(require_owner)])
+
+    @router.get("")
+    def tasks(request: Request):
+        cfg = jobs.scheduler_config()
+        tasks, running = jobs.task_overview(cfg)
+        return render(request, cfg, "tasks", tasks=tasks, running=running)
+
+    @router.get("/counts")
+    def counts():
+        runs, seen, unread_notes = jobs.inbox_state(jobs.scheduler_config())
+        return {
+            "results": sum(run.id not in seen for run, _ in runs),
+            "notifications": unread_notes,
+        }
+
+    @router.get("/new")
+    def new_task(request: Request):
+        return editor(request, jobs.scheduler_config(), TaskForm())
+
+    @router.post("/new", dependencies=[Depends(same_origin)])
+    def add_task(request: Request, fields: Annotated[TaskForm, Form()]):
+        cfg = jobs.scheduler_config()
+        try:
+            jobs.create_task(cfg, fields.name, fields.schedule, fields.execution(cfg))
+        except ValueError as error:
+            return editor(request, cfg, fields, error=str(error))
+        return RedirectResponse("/schedule", status_code=303)
+
+    @router.get("/tasks/{task_id}")
+    def edit_task(request: Request, task_id: str):
+        cfg = jobs.scheduler_config()
+        task = task_or_404(cfg, task_id)
+        return editor(request, cfg, TaskForm.from_task(task), task_id=task.id)
+
+    @router.post("/tasks/{task_id}", dependencies=[Depends(same_origin)])
+    def save_task(request: Request, task_id: str, fields: Annotated[TaskForm, Form()]):
+        cfg = jobs.scheduler_config()
+        task = task_or_404(cfg, task_id)
+        try:
+            jobs.change_task(cfg, task.id, name=fields.name, schedule=fields.schedule, prompt=fields.execution(cfg))
+        except ValueError as error:
+            return editor(request, cfg, fields, task_id=task.id, error=str(error))
+        return RedirectResponse("/schedule", status_code=303)
+
+    @router.post("/tasks/{task_id}/control", dependencies=[Depends(same_origin)])
+    def control(request: Request, task_id: str, action: Annotated[str, Form()]):
+        cfg = jobs.scheduler_config()
+        task = task_or_404(cfg, task_id)
+        try:
+            run_id = jobs.control_task(cfg, task.id, action)
+        except ValueError as error:
+            tasks, running = jobs.task_overview(cfg)
+            return render(request, cfg, "tasks", tasks=tasks, running=running, error=str(error))
+        target = f"/schedule/results/{run_id}" if run_id else "/schedule"
+        return RedirectResponse(target, status_code=303)
+
+    @router.get("/results")
+    def results(request: Request):
+        return render(request, jobs.scheduler_config(), "results")
+
+    @router.get("/results/{run_id}")
+    def result(request: Request, run_id: str):
+        cfg = jobs.scheduler_config()
+        run = jobs.get_run(cfg, run_id)
+        if run is None:
+            raise HTTPException(404, "Run not found.")
+        task = task_or_404(cfg, run.task_id)
+        return render(request, cfg, "result", run=run, task=task, text=jobs.result_text(cfg, run))
+
+    @router.post("/results/{run_id}/open", dependencies=[Depends(same_origin)])
+    def open_result(run_id: str):
+        if jobs.get_run(jobs.scheduler_config(), run_id, mark_seen=True) is None:
+            raise HTTPException(404, "Run not found.")
+        return RedirectResponse(f"/schedule/results/{run_id}", status_code=303)
+
+    @router.get("/notifications")
+    def notifications(request: Request):
+        cfg = jobs.scheduler_config()
+        return render(request, cfg, "notifications", notes=jobs.notifications(cfg))
+
+    @router.get("/notifications/{note_id}")
+    def notification(request: Request, note_id: int):
+        cfg = jobs.scheduler_config()
+        note = jobs.get_notification(cfg, note_id)
+        if note is None:
+            raise HTTPException(404, "Notification not found.")
+        return render(request, cfg, "notification", note=note)
+
+    @router.post("/notifications/{note_id}/open", dependencies=[Depends(same_origin)])
+    def open_notification(note_id: int):
+        if jobs.get_notification(jobs.scheduler_config(), note_id, mark_seen=True) is None:
+            raise HTTPException(404, "Notification not found.")
+        return RedirectResponse(f"/schedule/notifications/{note_id}", status_code=303)
+
+    return router

@@ -17,6 +17,7 @@ from starlette.types import Receive, Scope, Send
 from starlette.websockets import WebSocket
 
 from tobbyinbox.browser import agent_config, state_path
+from tobbyinbox.schedule_web import schedule_router
 from tobbyinbox.viewer import ProfileBusy, ViewerGateway, ViewerManager, ViewerOrigins
 
 auth = HTTPBasic(realm="TobbyInbox", auto_error=False)
@@ -108,6 +109,7 @@ async def protected_chat(scope: Scope, receive: Receive, send: Send) -> None:
 
 
 web_app.mount("/chat", protected_chat)
+web_app.include_router(schedule_router(require_owner))
 
 
 @web_app.get("/")
@@ -130,13 +132,33 @@ def inbox(
 <body>
   <main>
     <h1>TobbyInbox</h1>
-    <p><a href="/browser">Browser sign-in</a></p>
+    <nav aria-label="TobbyInbox">
+      <a href="/browser">Browser sign-in</a>
+      <a href="/schedule">Tasks</a>
+      <a href="/schedule/results">Results <span id="results-count"></span></a>
+      <a href="/schedule/notifications">Notifications <span id="notifications-count"></span></a>
+    </nav>
     <div id="chat"></div>
   </main>
   <script src="/chat/static/vendor/marked.min.js"></script>
   <script src="/chat/static/vendor/purify.min.js"></script>
   <script src="/chat/static/r2d2box.js"></script>
   <script>
+    async function updateScheduleCounts() {
+      try {
+        const response = await fetch("/schedule/counts");
+        if (!response.ok) return;
+        const counts = await response.json();
+        for (const tab of ["results", "notifications"]) {
+          document.getElementById(tab + "-count").textContent =
+            counts[tab] === 0 ? "(0)" : "(" + counts[tab] + " new)";
+        }
+      } catch {
+        // A transient scheduler error should leave chat usable.
+      }
+    }
+    updateScheduleCounts();
+    setInterval(updateScheduleCounts, 15000);
     R2D2Box.mount(document.getElementById("chat"), {
       endpoint: "/chat",
       topic: "inbox",

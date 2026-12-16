@@ -126,6 +126,17 @@ class ScriptRegistry:
         return {"name": name, "revision": revision, "origin": origin, **json.loads(definition)}
 
 
+def validate_script_arguments(script: dict, arguments: dict) -> None:
+    validator = Draft202012Validator(script["input_schema"], registry=Registry())
+    try:
+        invalid = next(validator.iter_errors(arguments), None)
+    except Unresolvable as error:
+        raise ScriptError("The script uses an unavailable input schema reference.") from error
+    if invalid is not None:
+        location = ".".join(map(str, invalid.absolute_path)) or "arguments"
+        raise ScriptError(f"Invalid script inputs at {location}.")
+
+
 async def run_script(
     browser: ClientSession,
     script: dict,
@@ -135,14 +146,7 @@ async def run_script(
     frame_id: str = "main",
     document_id: str | None = None,
 ) -> types.CallToolResult:
-    validator = Draft202012Validator(script["input_schema"], registry=Registry())
-    try:
-        invalid = next(validator.iter_errors(arguments), None)
-    except Unresolvable as error:
-        raise ScriptError("The script uses an unavailable input schema reference.") from error
-    if invalid is not None:
-        location = ".".join(map(str, invalid.absolute_path)) or "arguments"
-        raise ScriptError(f"Invalid script inputs at {location}.")
+    validate_script_arguments(script, arguments)
     info = await browser.call_tool("page.info", {"runtime_id": runtime_id})
     if info.is_error:
         return info

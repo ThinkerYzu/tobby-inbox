@@ -4,7 +4,7 @@ TobbyInbox is a personal assistant for messages, follow-ups, and scheduled work.
 
 ## Run locally
 
-Use Python 3.11 or later. From the repository root, create an environment, install the app, and run its tests:
+Use Python 3.11 or later and Git. From the repository root, create an environment, install the app, and run its tests:
 
 ```sh
 python3 -m venv .venv
@@ -64,6 +64,20 @@ After opening the fixture inbox through TabBraid, ask the assistant to inspect t
 The registry is stored as `scripts.sqlite3` under the app's state directory. A script records its service origin, read or write operation, description, input schema, expected output, and JavaScript function. The script receives inputs as JSON data. Each invocation resolves the current TabBraid document before running, and the browser returns the outcome and operation ID. Saved scripts should use the browser profile's signed-in state and keep credential values out of code and results.
 
 Run the tests with the browser extra installed and the environment activated to include the real MCP test. It saves a script in one TabBraid process, changes the fixture, and reuses the same revision in a new process.
+
+## Schedule work
+
+Open **Tasks** to create or edit a schedule, pause or resume a task, run it immediately, or delete it. Enter a Claude Code prompt, or select a saved browser script with a target URL and JSON arguments. For browser tasks, the saved revision is pinned when you save the task. The assistant can also create scheduled tasks using its task tools.
+
+TobbyInbox stores its ai-crontab instance under `.tobbyinbox/scheduler/` by default. With the same Python environment used to start the app, run a scheduler tick:
+
+```sh
+python -m ai_crontab --root .tobbyinbox/scheduler tick
+```
+
+For unattended schedules, run that command periodically from cron using the installed environment and the same scheduler state directory. If you configure `TOBBYINBOX_STATE_DIR`, use that directory's `scheduler` subdirectory instead. **Run now** starts work immediately. The scheduler runs independently of the web server.
+
+Scheduled browser jobs use the profile associated with the task and run the pinned script through TabBraid. A job records a busy result if the profile is in use by sign-in or chat. In **Results**, open a finished run to see its outcome and mark it seen. **Notifications** has its own count. Select **Notify when it finishes** for a browser job whose success should also create a notification.
 
 ## License
 

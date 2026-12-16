@@ -1,0 +1,224 @@
+"""Manage TobbyInbox jobs through a dedicated ai-crontab store."""
+
+from contextlib import closing
+from dataclasses import asdict, dataclass
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+from tempfile import NamedTemporaryFile
+
+from ai_crontab import config, core, model
+
+from tobbyinbox.browser import state_path, tabbraid_command
+from tobbyinbox.scripts import ScriptRegistry, service_origin, validate_script_arguments
+
+BROWSER_JOB_PREFIX = "tobbyinbox:browser:v1\n"
+
+
+@dataclass(frozen=True)
+class BrowserJob:
+    name: str
+    revision: int
+    url: str
+    arguments: dict
+    profile: str
+    command: str
+    notify: bool
+
+    def encode(self) -> str:
+        return BROWSER_JOB_PREFIX + json.dumps(asdict(self), allow_nan=False)
+
+    @classmethod
+    def decode(cls, prompt: str) -> "BrowserJob | None":
+        if prompt.startswith(BROWSER_JOB_PREFIX):
+            return cls(**json.loads(prompt.removeprefix(BROWSER_JOB_PREFIX)))
+        return None
+
+
+def scheduler_config(state: Path | None = None) -> config.Config:
+    root = (state or state_path()) / "scheduler"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = root / "config.toml"
+    if not path.exists():
+        worker = Path(sys.executable).with_name("tobbyinbox-scheduled-run")
+        with NamedTemporaryFile(mode="w", dir=root, delete=False) as temporary:
+            temporary.write(f"claude_bin = {json.dumps(str(worker))}\n")
+            temporary.write(f"run_path = {json.dumps(os.environ.get('PATH', os.defpath))}\n")
+        try:
+            os.link(temporary.name, path)
+        except FileExistsError:
+            pass
+        finally:
+            Path(temporary.name).unlink()
+    return config.load(root)
+
+
+def task_prompt(
+    *,
+    cfg: config.Config,
+    prompt: str = "",
+    name: str = "",
+    revision: int | None = None,
+    url: str = "",
+    arguments: dict | None = None,
+    profile: str = "",
+    notify: bool = False,
+) -> str:
+    if not name:
+        if not prompt.strip() or prompt.startswith(BROWSER_JOB_PREFIX):
+            raise ValueError("Enter a prompt for the scheduled task.")
+        return prompt
+    if Path(cfg.claude_bin).name != "tobbyinbox-scheduled-run":
+        raise ValueError("This scheduler needs the TobbyInbox worker for browser jobs.")
+    if not re.fullmatch(r"[0-9a-f]{64}", profile):
+        raise ValueError("Invalid TabBraid profile.")
+    script = ScriptRegistry(cfg.root.parent / "scripts.sqlite3").get(name, revision)
+    if service_origin(url) != script["origin"]:
+        raise ValueError("The target URL must match the saved script's origin.")
+    inputs = {} if arguments is None else arguments
+    if not isinstance(inputs, dict):
+        raise ValueError("Script arguments must be a JSON object.")
+    validate_script_arguments(script, inputs)
+    executable = shutil.which(tabbraid_command(), path=cfg.run_path)
+    if not executable:
+        raise ValueError("TabBraid is not available on the scheduler's run path.")
+    return BrowserJob(name, script["revision"], url, inputs, profile, executable, notify).encode()
+
+
+def create_task(cfg: config.Config, name: str, schedule: str, prompt: str) -> model.Task:
+    if not name.strip():
+        raise ValueError("Enter a task name.")
+    work = cfg.root / "work"
+    work.mkdir(mode=0o700, exist_ok=True)
+    with core.open_store(cfg) as store:
+        return core.add_task(store, cfg, name.strip(), prompt, schedule, working_dir=work)
+
+
+def list_tasks(cfg: config.Config) -> list[model.Task]:
+    with core.open_store(cfg) as store:
+        return store.list_tasks()
+
+
+def task_overview(cfg: config.Config) -> tuple[list[model.Task], set[str]]:
+    with core.open_store(cfg) as store:
+        return store.list_tasks(), {run.task_id for run in store.active_runs()}
+
+
+def get_task(cfg: config.Config, task_id: str) -> model.Task:
+    with core.open_store(cfg) as store:
+        return core.resolve(store, task_id)
+
+
+def change_task(cfg: config.Config, task_id: str, **changes) -> model.Task:
+    if "name" in changes:
+        changes["name"] = changes["name"].strip()
+        if not changes["name"]:
+            raise ValueError("Enter a task name.")
+    with core.open_store(cfg) as store, store.conn:
+        store.conn.execute("BEGIN IMMEDIATE")
+        if any(run.task_id == task_id for run in store.active_runs()):
+            raise ValueError("Wait for the current run to finish before editing this task.")
+        return core.modify_task(store, cfg, task_id, **changes)
+
+
+def run_now(cfg: config.Config, task_id: str) -> str:
+    # The CLI starts the supervisor in a separate session and can exit right away.
+    # Keep the detached subprocess outside the long-running web process.
+    call = subprocess.run(
+        [sys.executable, "-m", "ai_crontab", "--root", str(cfg.root), "run-now", task_id],
+        capture_output=True, text=True, timeout=15,
+    )
+    if call.returncode:
+        if call.stderr.strip() == "already running":
+            raise ValueError("This task already has a run in progress.")
+        raise ValueError(call.stderr.strip() or "The scheduler could not start the task.")
+    run_id = call.stdout.strip()
+    if not re.fullmatch(r"r_[0-9a-f]+", run_id):
+        raise ValueError("The scheduler did not return a run ID.")
+    return run_id
+
+
+def control_task(cfg: config.Config, task_id: str, action: str) -> str | None:
+    if action == "run":
+        return run_now(cfg, task_id)
+    with core.open_store(cfg) as store, store.conn:
+        if action == "delete":
+            store.conn.execute("BEGIN IMMEDIATE")
+            task = core.resolve(store, task_id)
+            if any(run.task_id == task.id for run in store.active_runs()):
+                raise ValueError("Wait for the current run to finish before deleting this task.")
+            core.remove_task(store, cfg, task.id)
+            return None
+        if action in ("pause", "resume"):
+            core.modify_task(store, cfg, task_id, enabled=action == "resume")
+            return None
+        raise ValueError("Unknown task action.")
+
+
+def _result_state(cfg: config.Config) -> sqlite3.Connection:
+    db = sqlite3.connect(cfg.root / "results.sqlite3")
+    db.execute("CREATE TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY)")
+    return db
+
+
+def inbox_state(cfg: config.Config) -> tuple[list[tuple[model.Run, str]], set[str], int]:
+    with core.open_store(cfg) as store:
+        runs = [
+            (run, task.name)
+            for task in store.list_tasks()
+            for run in store.run_history(task.id, limit=-1)
+            if run.state != model.ACTIVE
+        ]
+        unread_notifications = store.unread_count()
+    runs.sort(key=lambda entry: entry[0].started_at, reverse=True)
+    with closing(_result_state(cfg)) as db:
+        seen = {row[0] for row in db.execute("SELECT id FROM seen")}
+    return runs, seen, unread_notifications
+
+
+def get_run(cfg: config.Config, run_id: str, *, mark_seen: bool = False) -> model.Run | None:
+    with core.open_store(cfg) as store:
+        run = store.get_run(run_id)
+    if run is not None and mark_seen and run.state != model.ACTIVE:
+        with closing(_result_state(cfg)) as db, db:
+            db.execute("INSERT OR IGNORE INTO seen (id) VALUES (?)", (run.id,))
+    return run
+
+
+def result_text(cfg: config.Config, run: model.Run) -> str | None:
+    if run.error:
+        return run.error
+    transcript = cfg.transcript_path(run.task_id, run.id)
+    if transcript.is_file() and run.state != model.ACTIVE:
+        try:
+            with transcript.open() as lines:
+                for line in lines:
+                    try:
+                        event = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if event.get("type") == "result" and isinstance(event.get("result"), str):
+                        return event["result"]
+        except FileNotFoundError:
+            pass
+    return run.summary
+
+
+def notifications(cfg: config.Config) -> list[model.Notification]:
+    with core.open_store(cfg) as store:
+        return store.list_notifications(unread_only=False, limit=-1)
+
+
+def get_notification(
+    cfg: config.Config, note_id: int, *, mark_seen: bool = False
+) -> model.Notification | None:
+    with core.open_store(cfg) as store:
+        note = store.get_notification(note_id)
+        if note and mark_seen and note.is_unread:
+            store.mark_read(note_id, config.utcnow())
+    return note

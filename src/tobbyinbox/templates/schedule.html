@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scheduled work · TobbyInbox</title>
+  <style>
+    body { font: 1rem system-ui; color: #172233; background: #f7f8fa; margin: 0; }
+    main { max-width: 56rem; margin: 2rem auto; padding: 0 1rem; }
+    h1 { margin-bottom: .5rem; }
+    nav, .controls { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+    nav a { color: #154f83; padding: .5rem; }
+    [aria-current="page"] { font-weight: 700; border-bottom: 2px solid; }
+    .count { display: inline-block; min-width: 1.4em; text-align: center; border-radius: 1rem; background: #e3e9f1; }
+    .new { color: #174f8b; font-weight: 650; }
+    article, .editor { background: white; border: 1px solid #d8dfe8; border-radius: .5rem; padding: 1rem; margin-top: 1rem; }
+    article h2 { margin: 0; font-size: 1.1rem; }
+    article p { margin: .5rem 0; }
+    label { display: grid; gap: .3rem; margin-bottom: .8rem; }
+    input, textarea, button { font: inherit; padding: .4rem; }
+    input[type="checkbox"] { width: max-content; }
+    textarea { min-height: 4rem; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    button { cursor: pointer; }
+    [role="alert"] { color: #9d2618; }
+  </style>
+</head>
+<body><main>
+  <nav aria-label="TobbyInbox">
+    <a href="/">Chat</a>
+    <a href="/schedule"{% if section in ("tasks", "edit") %} aria-current="page"{% endif %}>Tasks</a>
+    <a href="/schedule/results"{% if section in ("results", "result") %} aria-current="page"{% endif %}>
+      Results <span class="count">{{ results_count }}</span>{% if results_count %} <span class="new">New</span>{% endif %}
+    </a>
+    <a href="/schedule/notifications"{% if section in ("notifications", "notification") %} aria-current="page"{% endif %}>
+      Notifications <span class="count">{{ notes_count }}</span>{% if notes_count %} <span class="new">New</span>{% endif %}
+    </a>
+  </nav>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if section == "tasks" %}
+    <h1>Scheduled tasks</h1>
+    <a href="/schedule/new">New task</a>
+    {% for task in tasks %}
+      <article>
+        <h2><a href="/schedule/tasks/{{ task.id }}">{{ task.name }}</a></h2>
+        <p>{{ task.schedule }} · {% if task.id in running %}Running{% elif not task.enabled %}Paused{% elif task.next_run %}Next {{ task.next_run }}{% else %}No upcoming run{% endif %}</p>
+        <form class="controls" method="post" action="/schedule/tasks/{{ task.id }}/control">
+          <button name="action" value="run">Run now</button>
+          {% if task.enabled %}<button name="action" value="pause">Pause</button>
+          {% else %}<button name="action" value="resume">Resume</button>{% endif %}
+          <button name="action" value="delete">Delete</button>
+        </form>
+      </article>
+    {% else %}<p>No scheduled tasks.</p>{% endfor %}
+  {% elif section == "edit" %}
+    <h1>{{ "Edit task" if task_id else "New task" }}</h1>
+    <form class="editor" method="post">
+      <label>Name <input name="name" value="{{ fields.name }}" required></label>
+      <label>Schedule <input name="schedule" value="{{ fields.schedule }}" placeholder="0 9 * * * or 2027-01-10T09:00:00Z" required></label>
+      <fieldset><legend>Agent prompt</legend>
+        <label>Request <textarea name="prompt">{{ fields.prompt }}</textarea></label>
+      </fieldset>
+      <fieldset><legend>Or run a saved browser script</legend>
+        <label>Script name <input name="script" list="scripts" value="{{ fields.script }}"></label>
+        <datalist id="scripts">{% for script in scripts %}
+          <option value="{{ script.name }}">{{ script.origin }} · revision {{ script.revision }}</option>
+        {% endfor %}</datalist>
+        <label>Revision <input name="revision" type="number" min="1" value="{{ fields.revision if fields.revision else '' }}" placeholder="Latest when saved"></label>
+        <label>Website URL <input name="url" type="url" value="{{ fields.url }}"></label>
+        <label>JSON arguments <textarea name="arguments">{{ fields.arguments }}</textarea></label>
+        <label><input name="notify" type="checkbox"{% if fields.notify %} checked{% endif %}> Notify when it finishes</label>
+      </fieldset>
+      <p><button type="submit">Save task</button></p>
+    </form>
+  {% elif section == "results" %}
+    <h1>Results</h1>
+    {% for run, title in runs %}
+      <article>
+        <h2>{{ title }}{% if run.id not in seen %} <span class="new">New</span>{% endif %}</h2>
+        <p>{{ run.state }} · {{ run.started_at }}</p>
+        <form method="post" action="/schedule/results/{{ run.id }}/open"><button>Open result</button></form>
+      </article>
+    {% else %}<p>No completed runs.</p>{% endfor %}
+  {% elif section == "result" %}
+    <h1>{{ task.name }}</h1>
+    <p>{{ run.state }} · {{ run.started_at }}</p>
+    {% if text %}<pre>{{ text }}</pre>{% endif %}
+    {% if run.state == "active" %}<p>Refresh to check for the result.</p>{% endif %}
+  {% elif section == "notifications" %}
+    <h1>Notifications</h1>
+    {% for note in notes %}
+      <article>
+        <h2>{{ note.title }}{% if note.is_unread %} <span class="new">New</span>{% endif %}</h2>
+        <p>{{ note.created_at }}</p>
+        <form method="post" action="/schedule/notifications/{{ note.id }}/open"><button>Open notification</button></form>
+      </article>
+    {% else %}<p>No notifications.</p>{% endfor %}
+  {% elif section == "notification" %}
+    <h1>{{ note.title }}</h1>
+    <pre>{{ note.body }}</pre>
+    {% if note.run_id %}<form method="post" action="/schedule/results/{{ note.run_id }}/open"><button>Open result</button></form>{% endif %}
+  {% endif %}
+</main></body>
+</html>

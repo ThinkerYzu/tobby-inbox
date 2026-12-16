@@ -11,6 +11,7 @@ from mcp.client.stdio import stdio_client
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
+from tobbyinbox import scheduling as jobs
 from tobbyinbox.scripts import ScriptRegistry, run_script
 
 
@@ -54,6 +55,47 @@ SCRIPT_TOOLS = {
     )
 }
 
+TASK_TOOLS = {
+    item.name: item
+    for item in (
+        tool("tasks.list", "List the user's ai-crontab tasks and their schedules.", {}, ()),
+        tool(
+            "tasks.schedule",
+            "Schedule user-authorized work using a prompt or a saved script revision and URL.",
+            {
+                "name": STRING, "schedule": STRING, "prompt": STRING, "script": STRING,
+                "revision": REVISION, "url": STRING, "arguments": OBJECT,
+                "notify": {"type": "boolean"},
+            },
+            ("name", "schedule"),
+        ),
+    )
+}
+APPLICATION_TOOLS = {**SCRIPT_TOOLS, **TASK_TOOLS}
+
+
+def scheduled_tool(name: str, args: dict, state: Path, profile: str) -> dict:
+    cfg = jobs.scheduler_config(state)
+    if name == "tasks.list":
+        return {"tasks": [
+            {
+                "id": task.id, "name": task.name, "schedule": task.schedule,
+                "enabled": task.enabled,
+                "next_run": task.next_run.isoformat() if task.next_run else None,
+            }
+            for task in jobs.list_tasks(cfg)
+        ]}
+
+    task_name = args.pop("name")
+    schedule = args.pop("schedule")
+    script = args.pop("script", "")
+    prompt = jobs.task_prompt(cfg=cfg, name=script, profile=profile, **args)
+    task = jobs.create_task(cfg, task_name, schedule, prompt)
+    return {
+        "id": task.id, "name": task.name, "schedule": task.schedule,
+        "next_run": task.next_run.isoformat() if task.next_run else None,
+    }
+
 
 def result(data: dict, *, error: bool = False) -> types.CallToolResult:
     return types.CallToolResult(
@@ -80,18 +122,20 @@ async def serve(command: str, profile: Path, database: Path, ready: Path | None)
                 if ready is not None:
                     # Let the tool-list response reach the interactive client first.
                     asyncio.get_running_loop().call_later(0.05, ready.touch)
-                return types.ListToolsResult(tools=[*upstream.tools, *SCRIPT_TOOLS.values()])
+                return types.ListToolsResult(tools=[*upstream.tools, *APPLICATION_TOOLS.values()])
 
             async def call_tool(_context, params):
                 name = params.name
                 args = dict(params.arguments or {})
-                if name not in SCRIPT_TOOLS:
+                if name not in APPLICATION_TOOLS:
                     return await browser.call_tool(name, args)
 
-                invalid = next(Draft202012Validator(SCRIPT_TOOLS[name].input_schema).iter_errors(args), None)
+                invalid = next(Draft202012Validator(APPLICATION_TOOLS[name].input_schema).iter_errors(args), None)
                 if invalid is not None:
                     return result({"error": "Invalid tool arguments."}, error=True)
                 try:
+                    if name in TASK_TOOLS:
+                        return result(scheduled_tool(name, args, database.parent, profile.name))
                     if name == "scripts.list":
                         return result({"scripts": registry.list(**args)})
                     if name == "scripts.get":

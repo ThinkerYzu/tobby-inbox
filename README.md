@@ -34,15 +34,23 @@ If Claude Code is already installed, run `claude --version` and `claude`. Finish
 
 ### Install TobbyInbox
 
-Install the [PyPI package](https://pypi.org/project/tobbyinbox/) as your regular user. Use the directory where you want TobbyInbox to keep its local state:
+Install the prebuilt TobbyInbox wheel as your regular user. Use the directory where you want TobbyInbox to keep its local state.
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install tobbyinbox
+python -m pip install --only-binary=tobbyinbox tobbyinbox
 ```
 
-The package includes the web app and installs its scheduler dependency. For browser support, follow [Install TabBraid](#install-browser-and-chat-support).
+The `--only-binary=tobbyinbox` flag makes pip use a wheel for TobbyInbox. Pip also installs the scheduler and the other Python dependencies. [TobbyInbox on PyPI](https://pypi.org/project/tobbyinbox/)
+
+To install version 0.1.0 directly from GitHub, run this command in the same virtual environment. [GitHub release files](https://github.com/ThinkerYzu/tobby-inbox/releases/tag/v0.1.0)
+
+```sh
+python -m pip install https://github.com/ThinkerYzu/tobby-inbox/releases/download/v0.1.0/tobbyinbox-0.1.0-py3-none-any.whl
+```
+
+For browser support, follow [Install TabBraid](#install-browser-and-chat-support).
 
 Set a local access token and run the web app:
 

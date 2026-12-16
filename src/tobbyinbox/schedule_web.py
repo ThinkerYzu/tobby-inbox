@@ -39,7 +39,7 @@ class TaskForm(BaseModel):
         inputs = json.loads(self.arguments) if self.script else None
         return jobs.task_prompt(
             cfg=cfg, prompt=self.prompt, name=self.script, revision=self.revision, url=self.url,
-            arguments=inputs, profile=profile_path("inbox", "main").name, notify=self.notify,
+            arguments=inputs, profile=profile_path().name, notify=self.notify,
         )
 
 

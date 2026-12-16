@@ -23,6 +23,8 @@ python -m tobbyinbox
 
 Open [the local app](http://127.0.0.1:8080/) and sign in as `tobbyinbox` with the token printed in your terminal. The development launcher serves the main app on port 8080 and the embedded viewer on port 8081, both on loopback. Use `--port` and `--viewer-port` to change the ports.
 
+In **Chat**, open **Sessions** to resume a conversation or choose **New session**. Each conversation has its own history. All chats use the same TabBraid profile and saved site sign-ins.
+
 ## Local message fixture
 
 In another terminal, serve the synthetic inbox from the repository root:
@@ -49,7 +51,7 @@ Start the app and the fixture servers as above. In the app's chat, submit:
 
 The assistant should open **Room booking for Thursday** and report that Avery wants a reply confirming whether the room is still needed by Wednesday at noon.
 
-The app finds `tabbraid` on PATH. To use a custom installation, set `TOBBYINBOX_TABBRAID` to its executable. TabBraid gets a dedicated profile under the ignored `.tobbyinbox/` directory for each chat session. To use a fresh state directory, set `TOBBYINBOX_STATE_DIR` before starting the app. The default test suite uses local synthetic data and runs without a live Claude Code session.
+The app finds `tabbraid` on PATH. To use a custom installation, set `TOBBYINBOX_TABBRAID` to its executable. TabBraid stores the shared profile under the ignored `.tobbyinbox/` directory. To use a fresh state directory, set `TOBBYINBOX_STATE_DIR` before starting the app. The default test suite uses local synthetic data and runs without a live Claude Code session.
 
 ## Embedded browser sign-in
 

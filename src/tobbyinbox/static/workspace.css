@@ -228,3 +228,93 @@ body {
   .workspace-tabs a { border-radius: .35rem; }
   .workspace-tabs a[aria-current] { border-bottom-color: var(--border); }
 }
+
+.chat-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: .6rem;
+  background: var(--surface);
+}
+
+.chat-panel-header, .session-dialog-header, .session-dialog-footer {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  padding: .55rem .75rem;
+}
+
+.chat-panel-header, .session-dialog-header {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+}
+
+.current-session {
+  overflow: hidden;
+  color: var(--text);
+  font-size: .875rem;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-panel #chat {
+  border: 0;
+  border-radius: 0 0 .6rem .6rem;
+}
+
+.chat-panel-header button, .sessions-dialog button {
+  padding: .4rem .7rem;
+  border: 1px solid var(--border);
+  border-radius: .35rem;
+  background: var(--header);
+  color: var(--text);
+  cursor: pointer;
+  font: 600 .875rem/1.5 system-ui, sans-serif;
+}
+
+.chat-panel-header button:hover, .sessions-dialog button:hover { background: var(--hover); }
+.chat-panel-header button:disabled, .sessions-dialog button:disabled { opacity: .6; cursor: wait; }
+
+.sessions-dialog {
+  width: min(32rem, calc(100% - 1.5rem));
+  max-height: min(36rem, calc(100% - 1.5rem));
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: .65rem;
+  background: var(--workspace);
+  color: var(--text);
+  box-shadow: 0 1rem 3rem #0007;
+}
+
+.sessions-dialog[open] { display: flex; flex-direction: column; }
+.sessions-dialog::backdrop { background: #111820b8; }
+.session-dialog-header h2 { margin: 0; font-size: 1.05rem; }
+.session-dialog-footer { border-top: 1px solid var(--border); }
+.session-dialog-footer button { background: var(--accent-surface); color: var(--accent); }
+#sessions-status { margin: .7rem .75rem; color: var(--muted); font-size: .875rem; }
+
+.session-list {
+  display: grid;
+  gap: .35rem;
+  min-height: 0;
+  margin: 0;
+  padding: .7rem .75rem;
+  overflow: auto;
+  list-style: none;
+}
+
+.sessions-dialog .session-option {
+  display: grid;
+  gap: .2rem;
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.session-option[aria-current] { border-color: var(--accent); }
+.session-title { font-weight: 650; }
+.session-meta { color: var(--muted); font-size: .75rem; font-weight: 400; }

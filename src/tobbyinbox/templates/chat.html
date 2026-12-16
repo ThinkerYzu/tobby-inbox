@@ -4,17 +4,28 @@
   <link rel="stylesheet" href="/chat/static/r2d2box.css">
 {% endblock %}
 {% block content %}
-  <div id="chat"></div>
+  <section class="chat-panel" aria-label="Chat">
+    <div class="chat-panel-header">
+      <span id="current-session" class="current-session" role="status">{{ (selected.preview or "Session " ~ chat_session) if selected else "Main" }}</span>
+      <button id="open-sessions" type="button" aria-haspopup="dialog" disabled>Sessions</button>
+    </div>
+    <div id="chat" data-session="{{ chat_session }}"></div>
+  </section>
+  <dialog id="sessions-dialog" class="sessions-dialog" aria-labelledby="sessions-heading">
+    <div class="session-dialog-header">
+      <h2 id="sessions-heading">Chat sessions</h2>
+      <form method="dialog"><button autofocus>Close</button></form>
+    </div>
+    <p id="sessions-status" role="status" hidden></p>
+    <ul id="sessions-list" class="session-list"></ul>
+    <div class="session-dialog-footer">
+      <button id="new-session" type="button">New session</button>
+    </div>
+  </dialog>
 {% endblock %}
 {% block scripts %}
   <script src="/chat/static/vendor/marked.min.js"></script>
   <script src="/chat/static/vendor/purify.min.js"></script>
   <script src="/chat/static/r2d2box.js"></script>
-  <script>
-    R2D2Box.mount(document.getElementById("chat"), {
-      endpoint: "/chat",
-      topic: "inbox",
-      session: "main",
-    });
-  </script>
+  <script src="/static/chat-sessions.js"></script>
 {% endblock %}

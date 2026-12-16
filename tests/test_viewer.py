@@ -100,8 +100,9 @@ async def test_viewer_relay_maps_credentials_and_preserves_frame_policy(origins,
     ]
 
 
-def test_chat_cannot_spawn_on_reserved_profile(upstream):
+@pytest.mark.anyio
+async def test_no_chat_can_use_profile_reserved_for_sign_in(upstream):
     with pytest.raises(SubmitRejected, match="profile is in use"):
         chat_config("inbox", "main")
     with pytest.raises(SubmitRejected, match="profile is in use"):
-        chat_prompt("inbox", "main", "Read my mail.", None)
+        await chat_prompt("inbox", "another", "Read my mail.", None)

@@ -1,10 +1,17 @@
 from pathlib import Path
 import sys
 
-from tobbyinbox.browser import agent_config
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from r2d2box import SubmitRejected
+
+from tobbyinbox.browser import agent_config, profile_path
+from tobbyinbox.chat_sessions import ChatHost, ChatTranscriptStore
 
 
-def test_tabbraid_receives_a_stable_profile_for_each_session(tmp_path, monkeypatch):
+def test_tabbraid_keeps_existing_main_profile_for_every_chat(tmp_path, monkeypatch):
     monkeypatch.setenv("TOBBYINBOX_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("TOBBYINBOX_TABBRAID", "test-tabbraid")
 
@@ -16,12 +23,37 @@ def test_tabbraid_receives_a_stable_profile_for_each_session(tmp_path, monkeypat
     assert server["command"] == sys.executable
     assert args[:4] == ["-m", "tobbyinbox.browser_mcp", "--tabbraid", "test-tabbraid"]
     assert Path(args[args.index("--database") + 1]) == tmp_path / "scripts.sqlite3"
-    assert profile.parent == tmp_path / "profiles"
+    assert profile == profile_path("inbox", "main")
     reopened = agent_config("inbox", "main").mcp_config["mcpServers"]["tabbraid"]["args"]
     another = agent_config("inbox", "another").mcp_config["mcpServers"]["tabbraid"]["args"]
     assert reopened[reopened.index("--profile") + 1] == str(profile)
-    assert another[another.index("--profile") + 1] != str(profile)
+    assert another[another.index("--profile") + 1] == str(profile)
     assert reopened[reopened.index("--ready-file") + 1] != args[args.index("--ready-file") + 1]
     assert config.cwd.is_dir()
     assert config.bypass_permissions is False
     assert config.allowed_tools == ["mcp__tabbraid"]
+
+
+@pytest.mark.anyio
+async def test_profile_handoff_waits_for_idle_owner(tmp_path, monkeypatch):
+    main = SimpleNamespace(name="main", active=True, stop_process=AsyncMock())
+    other = SimpleNamespace(name="other", active=True, stop_process=AsyncMock())
+    host = ChatHost(agent_config, build_prompt=None, store=ChatTranscriptStore(tmp_path))
+    monkeypatch.setattr(host, "live_sessions", lambda topic: [main, other])
+
+    await host.handoff_profile(("inbox", "main"))
+    await host.handoff_profile(("inbox", "main"))
+    with pytest.raises(SubmitRejected, match="profile"):
+        await host.handoff_profile(("inbox", "other"))
+    with pytest.raises(SubmitRejected, match="profile"):
+        await host.handoff_profile(None)
+    main.stop_process.assert_not_awaited()
+
+    main.active = False
+    await host.handoff_profile(("inbox", "other"))
+    main.stop_process.assert_awaited_once()
+    other.stop_process.assert_not_awaited()
+
+    other.active = False
+    await host.handoff_profile(None)
+    other.stop_process.assert_awaited_once()

@@ -5,18 +5,21 @@ import hmac
 import os
 import secrets
 from typing import Annotated
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
-from r2d2box import AgentConfig, FileTranscriptStore, R2D2Box, SubmitRejected
+from r2d2box import AgentConfig, R2D2Box, SubmitRejected
 from starlette.requests import HTTPConnection
 from starlette.types import Receive, Scope, Send
 from starlette.websockets import WebSocket
 
 from tobbyinbox.browser import agent_config, state_path
+from tobbyinbox.chat_sessions import (
+    CHAT_TOPIC, MAIN_SESSION, SESSION_COOKIE, ChatHost, ChatTranscriptStore,
+)
 from tobbyinbox.library_web import library_router
 from tobbyinbox.schedule_web import schedule_router
 from tobbyinbox.scheduling import scheduler_lifespan
@@ -28,23 +31,26 @@ auth = HTTPBasic(realm="TobbyInbox", auto_error=False)
 viewer = ViewerManager()
 
 
-def require_chat_profile(topic: str, session: str) -> None:
-    if (topic, session) == ("inbox", "main") and viewer.reserved:
+def require_chat_profile() -> None:
+    if viewer.reserved:
         raise SubmitRejected("The browser profile is in use. Finish sign-in before using chat.")
 
 
 def chat_config(topic: str, session: str) -> AgentConfig:
-    require_chat_profile(topic, session)
+    require_chat_profile()
     return agent_config(topic, session)
 
 
-def chat_prompt(topic: str, session: str, text: str, context: object) -> str:
-    require_chat_profile(topic, session)
+async def chat_prompt(topic: str, session: str, text: str, context: object) -> str:
+    require_chat_profile()
+    await chat.host.handoff_profile((topic, session))
     return text
 
 
 chat = R2D2Box(
-    chat_config, build_prompt=chat_prompt, store=FileTranscriptStore(state_path() / "chat")
+    host=ChatHost(
+        chat_config, build_prompt=chat_prompt, store=ChatTranscriptStore(state_path() / "chat")
+    )
 )
 
 
@@ -120,11 +126,20 @@ web_app.include_router(library_router(require_owner))
 
 
 @web_app.get("/")
-def inbox(
-    request: Request, access_token: Annotated[str, Depends(require_owner)]
+async def inbox(
+    request: Request, access_token: Annotated[str, Depends(require_owner)],
 ) -> HTMLResponse:
+    name = unquote(request.cookies.get(SESSION_COOKIE, MAIN_SESSION))
+    selected = None
+    if name and name != MAIN_SESSION:
+        selected = next(
+            (info for info in await chat.host.list_sessions(CHAT_TOPIC) if info.session == name),
+            None,
+        )
     response = templates.TemplateResponse(
-        request, "chat.html", headers={"Cache-Control": "no-store"}
+        request, "chat.html",
+        {"chat_session": selected.session if selected else MAIN_SESSION, "selected": selected},
+        headers={"Cache-Control": "no-store"},
     )
     response.set_cookie(
         CHAT_COOKIE,
@@ -149,10 +164,10 @@ def browser_origins(request: Request, *, require_origin: bool = False) -> Viewer
 
 
 async def release_chat_profile() -> None:
-    for session in chat.host.live_sessions("inbox"):
-        if session.name == "main" and session.active:
-            raise ProfileBusy("Chat is using the browser profile. Let the current turn finish.")
-    await chat.host.close_session("inbox", "main")
+    try:
+        await chat.host.handoff_profile(None)
+    except SubmitRejected as error:
+        raise ProfileBusy(str(error)) from error
 
 
 @web_app.get("/browser", dependencies=[Depends(require_owner)])

@@ -64,7 +64,7 @@ class ViewerSession:
 
 
 class ViewerManager:
-    """Reserve the main chat profile while a person signs in."""
+    """Reserve the shared chat profile while a person signs in."""
 
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
@@ -92,7 +92,7 @@ class ViewerManager:
             try:
                 await release_chat()
                 process = await asyncio.create_subprocess_exec(
-                    tabbraid_command(), "--profile", str(profile_path("inbox", "main")), url,
+                    tabbraid_command(), "--profile", str(profile_path()), url,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
                 )
                 async with asyncio.timeout(30):

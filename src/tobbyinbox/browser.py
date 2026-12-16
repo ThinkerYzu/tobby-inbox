@@ -1,4 +1,4 @@
-"""Configure an interactive agent with its own TabBraid profile."""
+"""Configure an interactive agent with the shared TabBraid profile."""
 
 import hashlib
 import json
@@ -14,7 +14,7 @@ def state_path() -> Path:
     return Path(os.environ.get("TOBBYINBOX_STATE_DIR", ".tobbyinbox")).resolve()
 
 
-def profile_path(topic: str, session: str) -> Path:
+def profile_path(topic: str = "inbox", session: str = "main") -> Path:
     profile_key = hashlib.sha256(f"{topic}\0{session}".encode()).hexdigest()
     return state_path() / "profiles" / profile_key
 
@@ -53,7 +53,7 @@ def agent_config(topic: str, session: str) -> AgentConfig:
                         "-m", "tobbyinbox.browser_mcp",
                         "--tabbraid", tabbraid_command(),
                         "--profile",
-                        str(profile_path(topic, session)),
+                        str(profile_path()),
                         "--database", str(state / "scripts.sqlite3"),
                         "--ready-file", str(ready),
                     ],

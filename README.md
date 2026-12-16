@@ -59,13 +59,13 @@ The app finds `tabbraid` on PATH. To use a custom installation, set `TOBBYINBOX_
 
 ## Embedded browser
 
-With TabBraid installed, open the **Browser** tab and enter a website URL. You can interact with the site in the viewer and sign in there when needed. Choose **Close browser** to release the profile for chat. TabBraid can reuse saved cookies while the website accepts them. Finish any active chat turn before opening the viewer.
+With TabBraid installed, open the **Browser** tab and enter a website URL. You can interact with the site in the viewer and sign in there when needed. Choose **Close browser** to stop the standalone browser session and release the profile for chat. TabBraid keeps saved cookies for later sessions. Finish any active chat turn before opening the viewer.
 
 For server hosting, set `TOBBYINBOX_APP_ORIGIN` and `TOBBYINBOX_VIEWER_ORIGIN` to distinct, same-site HTTPS origins. Route both hosts to the same TobbyInbox ASGI process. The reverse proxy must preserve the external host and scheme, support WebSocket upgrades and streaming HTTP, and omit viewer query strings from access logs. Keep TabBraid itself on the server's loopback interface. The embedded viewer supports WebSocket and TabBraid's HTTP polling fallback.
 
 ## Work on a page with the assistant
 
-Ask the assistant to share its current page when you need to do a step yourself. Open the chat link or select **Browser** to interact with the live TabBraid page in TobbyInbox. Click **Done**, return to **Chat**, and tell the assistant to continue. The page stays in its current state. The link expires when you click **Done**, the browser disconnects, or 15 minutes pass.
+Ask the assistant to share its current page when you need to do a step yourself. Open the chat link or select **Browser** to interact with the live TabBraid page in TobbyInbox. Click **Done** to close your view and give the assistant control again. The same live page stays open with your input intact. Return to **Chat** and tell the assistant to continue. The link expires after you click **Done**, the browser disconnects, or 15 minutes pass.
 
 ## Reuse a browser script
 

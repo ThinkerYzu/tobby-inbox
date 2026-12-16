@@ -25,6 +25,13 @@ body {
   font: 1rem/1.5 system-ui, sans-serif;
 }
 
+.chat-workspace {
+  height: 100dvh;
+  min-height: 0;
+}
+
+.chat-workspace > .workspace-header { flex-shrink: 0; }
+
 .workspace-header {
   background: var(--header);
   border-bottom: 1px solid var(--border);
@@ -122,7 +129,8 @@ body {
   display: flex;
   flex-direction: column;
   flex: 1;
-  min-height: 24rem;
+  min-height: 0;
+  padding-block: clamp(.5rem, 3dvh, 1.5rem) clamp(.5rem, 4dvh, 2rem);
 }
 
 #chat {
@@ -136,6 +144,11 @@ body {
   --r2d2-muted: var(--muted);
   border: 1px solid var(--border);
   border-radius: .6rem;
+}
+
+#chat .r2d2-messages {
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
 }
 
 .workspace-page h1 {

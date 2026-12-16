@@ -8,7 +8,7 @@
   <script src="/static/workspace.js" defer></script>
   {% block head %}{% endblock %}
 </head>
-<body>
+<body{% if active_tab == "chat" %} class="chat-workspace"{% endif %}>
   <header class="workspace-header">
     <div class="workspace-brand">
       {% if active_tab == "chat" %}<h1>TobbyInbox</h1>{% else %}<a href="/">TobbyInbox</a>{% endif %}

@@ -57,6 +57,14 @@ With TabBraid installed, choose **Browser sign-in** in the web UI. Enter the web
 
 For server hosting, set `TOBBYINBOX_APP_ORIGIN` and `TOBBYINBOX_VIEWER_ORIGIN` to distinct, same-site HTTPS origins. Route both hosts to the same TobbyInbox ASGI process. The reverse proxy must preserve the external host and scheme, support WebSocket upgrades and streaming HTTP, and omit viewer query strings from access logs. Keep TabBraid itself on the server's loopback interface. The embedded viewer supports WebSocket and TabBraid's HTTP polling fallback.
 
+## Reuse a browser script
+
+After opening the fixture inbox through TabBraid, ask the assistant to inspect the message links and save a script for reading them. The assistant can discover saved scripts with `scripts.list`, inspect a revision with `scripts.get`, save a new revision with `scripts.save`, and invoke a revision with `scripts.run`. It can open another TabBraid session and reuse the saved script against the same origin. A local test origin includes its port.
+
+The registry is stored as `scripts.sqlite3` under the app's state directory. A script records its service origin, read or write operation, description, input schema, expected output, and JavaScript function. The script receives inputs as JSON data. Each invocation resolves the current TabBraid document before running, and the browser returns the outcome and operation ID. Saved scripts should use the browser profile's signed-in state and keep credential values out of code and results.
+
+Run the tests with the browser extra installed and the environment activated to include the real MCP test. It saves a script in one TabBraid process, changes the fixture, and reuses the same revision in a new process.
+
 ## License
 
 TobbyInbox is available under the [MIT License](LICENSE).

@@ -1,0 +1,140 @@
+"""Expose TabBraid and the saved-script registry through one MCP session."""
+
+import argparse
+import asyncio
+import json
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+from mcp import ClientSession, StdioServerParameters, types
+from mcp.client.stdio import stdio_client
+from mcp.server import Server
+from mcp.server.stdio import stdio_server
+
+from tobbyinbox.scripts import ScriptRegistry, run_script
+
+
+def tool(name: str, description: str, properties: dict, required: tuple[str, ...]) -> types.Tool:
+    return types.Tool(
+        name=name,
+        description=description,
+        input_schema={
+            "type": "object",
+            "properties": properties,
+            "required": list(required),
+            "additionalProperties": False,
+        },
+    )
+
+
+STRING = {"type": "string", "minLength": 1}
+REVISION = {"type": "integer", "minimum": 1}
+OBJECT = {"type": "object"}
+
+SCRIPT_TOOLS = {
+    item.name: item
+    for item in (
+        tool("scripts.list", "List the latest saved web scripts, optionally for one origin.",
+             {"origin": STRING}, ()),
+        tool("scripts.get", "Read a saved script and its metadata by name and optional revision.",
+             {"name": STRING, "revision": REVISION}, ("name",)),
+        tool("scripts.save", "Save a JavaScript function for a service origin as a new revision.",
+             {
+                 "name": STRING, "origin": STRING, "operation": {"enum": ["read", "write"]},
+                 "description": STRING, "input_schema": OBJECT, "output_description": STRING,
+                 "source": STRING,
+             }, ("name", "origin", "operation", "description", "input_schema",
+                 "output_description", "source")),
+        tool("scripts.run", "Invoke a saved script in a current TabBraid frame for its service origin.",
+             {
+                 "name": STRING, "revision": REVISION, "runtime_id": STRING,
+                 "frame_id": STRING, "document_id": STRING, "operation_id": STRING,
+                 "arguments": OBJECT,
+             }, ("name", "runtime_id", "operation_id", "arguments")),
+    )
+}
+
+
+def result(data: dict, *, error: bool = False) -> types.CallToolResult:
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=json.dumps(data, ensure_ascii=False))],
+        structured_content=data,
+        is_error=error,
+    )
+
+
+async def serve(command: str, profile: Path, database: Path, ready: Path | None) -> None:
+    registry = ScriptRegistry(database)
+    child = StdioServerParameters(command=command, args=["--mcp-stdio", "--profile", str(profile)])
+    async with stdio_client(child) as (child_read, child_write):
+        async with ClientSession(child_read, child_write) as browser:
+            await browser.initialize()
+
+            async def list_tools(_context, params):
+                # The Claude connection and the upstream connection can negotiate
+                # different protocol versions. Forward the cursor, not the envelope.
+                cursor = types.PaginatedRequestParams(cursor=params.cursor) if params else None
+                upstream = await browser.list_tools(params=cursor)
+                if upstream.next_cursor:
+                    return upstream
+                if ready is not None:
+                    # Let the tool-list response reach the interactive client first.
+                    asyncio.get_running_loop().call_later(0.05, ready.touch)
+                return types.ListToolsResult(tools=[*upstream.tools, *SCRIPT_TOOLS.values()])
+
+            async def call_tool(_context, params):
+                name = params.name
+                args = dict(params.arguments or {})
+                if name not in SCRIPT_TOOLS:
+                    return await browser.call_tool(name, args)
+
+                invalid = next(Draft202012Validator(SCRIPT_TOOLS[name].input_schema).iter_errors(args), None)
+                if invalid is not None:
+                    return result({"error": "Invalid tool arguments."}, error=True)
+                try:
+                    if name == "scripts.list":
+                        return result({"scripts": registry.list(**args)})
+                    if name == "scripts.get":
+                        return result(registry.get(**args))
+                    if name == "scripts.save":
+                        return result(registry.save(**args))
+                    script = registry.get(args.pop("name"), args.pop("revision", None))
+                    return await run_script(browser, script, **args)
+                except ValueError as error:
+                    return result({"error": str(error)}, error=True)
+
+            async def list_resources(_context, params):
+                cursor = types.PaginatedRequestParams(cursor=params.cursor) if params else None
+                return await browser.list_resources(params=cursor)
+
+            async def read_resource(_context, params):
+                return await browser.read_resource(params.uri)
+
+            server = Server(
+                "TabBraid with TobbyInbox scripts",
+                instructions="Use the saved-script tools for recurring operations on a website.",
+                on_list_tools=list_tools,
+                on_call_tool=call_tool,
+                on_list_resources=list_resources,
+                on_read_resource=read_resource,
+            )
+            async with stdio_server() as (read_stream, write_stream):
+                await server.run(read_stream, write_stream, server.create_initialization_options())
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tabbraid", required=True)
+    parser.add_argument("--profile", type=Path, required=True)
+    parser.add_argument("--database", type=Path, required=True)
+    parser.add_argument("--ready-file", type=Path)
+    args = parser.parse_args()
+    try:
+        asyncio.run(serve(args.tabbraid, args.profile, args.database, args.ready_file))
+    finally:
+        if args.ready_file is not None:
+            args.ready_file.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    main()

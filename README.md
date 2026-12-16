@@ -77,21 +77,22 @@ Open [the fixture inbox](http://127.0.0.1:8090/). It serves a message list with 
 
 ### Install TabBraid
 
-On 64-bit Intel or AMD Ubuntu 24.04 LTS or 26.04 LTS, install Fontconfig and a font package for the TabBraid wheel:
+TabBraid publishes a prebuilt wheel for x86-64 Linux with glibc 2.39 or later, including 64-bit Intel or AMD Ubuntu 24.04 LTS and 26.04 LTS. Install Fontconfig and a font package for the wheel:
 
 ```sh
 sudo apt install fontconfig fonts-dejavu-core
 ```
 
-The published TabBraid wheel on Linux requires x86-64 and glibc 2.39 or later. See the [TabBraid host requirements](https://github.com/ThinkerYzu/tabbraid/blob/master/docs/build.md#build-a-viewer-wheel-for-uvx) for other platforms and build options.
-
-From the TobbyInbox checkout, activate the same virtual environment, install the browser extra, and run the tests again to include the TabBraid integration checks:
+From the TobbyInbox checkout, activate the same virtual environment and install the TabBraid binary from PyPI. The `--only-binary=tabbraid` flag requires a prebuilt wheel for TabBraid. The wheel includes the native browser runtime and installs the `tabbraid` command in the virtual environment.
 
 ```sh
 . .venv/bin/activate
-python -m pip install -e '.[test,browser]'
+python -m pip install --only-binary=tabbraid tabbraid==0.1.3
+command -v tabbraid
 python -m pytest
 ```
+
+You can also download the Linux wheel from the [TabBraid 0.1.3 release](https://github.com/ThinkerYzu/tabbraid/releases/tag/v0.1.3) and install it from the directory containing the file with `python -m pip install ./tabbraid-0.1.3-py3-none-manylinux_2_39_x86_64.whl`. See the [TabBraid host requirements](https://github.com/ThinkerYzu/tabbraid/blob/master/docs/build.md#build-a-viewer-wheel-for-uvx) for other platforms.
 
 ### Run the fixture workflow
 
@@ -125,7 +126,7 @@ The assistant discovers saved scripts with `scripts.list`, inspects revisions wi
 
 The registry is stored as `scripts.sqlite3` under the app's state directory. A script records its service origin, read or write operation, description, input schema, expected output, and JavaScript function. The script receives inputs as JSON data. Each invocation resolves the current TabBraid document before running, and the browser returns the outcome and operation ID. Saved scripts should use the browser profile's signed-in state and keep credential values out of code and results.
 
-Run the tests with the browser extra installed and the environment activated to include the real MCP test. It saves a script in one TabBraid process, changes the fixture, and reuses the same revision in a new process.
+Run the tests with TabBraid installed and the environment activated to include the real MCP test. It saves a script in one TabBraid process, changes the fixture, and reuses the same revision in a new process.
 
 ## Schedule work
 

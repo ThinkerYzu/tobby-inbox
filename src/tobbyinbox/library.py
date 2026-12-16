@@ -1,0 +1,232 @@
+"""The directory-backed Personal Information library."""
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+import fcntl
+from pathlib import Path, PurePosixPath
+import re
+from tempfile import NamedTemporaryFile
+from urllib.parse import quote
+
+import yaml
+
+SUBJECT = "personal-information"
+MAP = f"{SUBJECT}/README.md"
+ROOT_MAP = """# Knowledge base
+
+- [Personal Information](personal-information/README.md)
+- [Library maintenance](MAINTENANCE.md)
+"""
+ROOT_RULES = """# Library maintenance
+
+Use the topic map to find an existing home before creating a document. Keep each
+fact in one document and link to it from related material. Use short, descriptive
+lowercase filenames with hyphens. Cite the source when it is useful to check or
+update the information. Keep documents current and put action items in To-dos.
+
+Each subject has a question-to-document map and its own filing rules. Start with
+[Personal Information](personal-information/README.md).
+"""
+SUBJECT_RULES = """# Personal Information maintenance
+
+## Purpose and scope
+
+Keep personal reference information the owner wants to be able to find again.
+File plans, records, preferences, and other durable information here. Record
+the document's title, a short description, and the question it answers.
+
+## Filing
+
+Use the [subject map](README.md) and search before adding material. Update an
+existing document when it already answers the question. New documents go in
+this subject directory. The app refreshes the question-to-document map after
+each filing or update.
+
+The [library-wide rules](../MAINTENANCE.md) apply here.
+"""
+
+
+class LibraryNotFound(LookupError):
+    """A library document does not exist or is outside the library."""
+
+
+@dataclass(frozen=True)
+class Document:
+    path: str
+    title: str
+    description: str
+    question: str
+    body: str
+
+    def summary(self) -> dict[str, str]:
+        return {
+            "path": self.path, "title": self.title,
+            "description": self.description, "question": self.question,
+        }
+
+
+def one_line(value: str) -> str:
+    return " ".join(value.split())
+
+
+def markdown_cell(value: str) -> str:
+    return re.sub(r"([\\\[\]|*_\x60<>])", r"\\\1", one_line(value))
+
+
+def atomic_write(path: Path, text: str) -> None:
+    file = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    temporary = Path(file.name)
+    try:
+        with file:
+            file.write(text)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+class Library:
+    def __init__(self, state: Path) -> None:
+        state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.root = (state / "library").resolve()
+        self.root.mkdir(mode=0o700, exist_ok=True)
+        self.topic = self.root / SUBJECT
+        self._lock = state / "library.lock"
+        with self._editing():
+            if self.topic.is_symlink():
+                raise ValueError("The Personal Information directory must be inside the library.")
+            self.topic.mkdir(exist_ok=True)
+            for relative, text in (
+                ("README.md", ROOT_MAP),
+                ("MAINTENANCE.md", ROOT_RULES),
+                (f"{SUBJECT}/MAINTENANCE.md", SUBJECT_RULES),
+            ):
+                path = self.root / relative
+                if not path.exists():
+                    atomic_write(path, text)
+            if not (self.root / MAP).exists():
+                self._write_map()
+
+    @contextmanager
+    def _editing(self):
+        with self._lock.open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+    def _path(self, relative: str) -> Path:
+        requested = PurePosixPath(relative)
+        if requested.is_absolute() or ".." in requested.parts or "\\" in relative or "\0" in relative:
+            raise LibraryNotFound("Document not found.")
+        try:
+            path = (self.root / requested).resolve()
+        except (OSError, RuntimeError) as error:
+            raise LibraryNotFound("Document not found.") from error
+        if not path.is_relative_to(self.root) or path.suffix != ".md" or not path.is_file():
+            raise LibraryNotFound("Document not found.")
+        return path
+
+    def read(self, relative: str) -> Document:
+        text = self._path(relative).read_text(encoding="utf-8")
+        metadata = {}
+        if text.startswith("---\n"):
+            end = text.find("\n---\n", 4)
+            if end != -1:
+                try:
+                    parsed = yaml.safe_load(text[4:end])
+                except yaml.YAMLError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    metadata = parsed
+                    text = text[end + 5:].lstrip("\n")
+        heading = next(
+            (line[2:].strip() for line in text.splitlines() if line.startswith("# ")), ""
+        )
+        title = str(metadata.get("title") or heading or PurePosixPath(relative).stem)
+        return Document(
+            relative, title, str(metadata.get("description") or ""),
+            str(metadata.get("question") or title), text,
+        )
+
+    def list(self) -> list[Document]:
+        documents = []
+        for path in sorted(self.topic.rglob("*.md")):
+            if path.name in ("README.md", "MAINTENANCE.md") or path.is_symlink():
+                continue
+            documents.append(self.read(path.relative_to(self.root).as_posix()))
+        return sorted(documents, key=lambda document: (document.question.casefold(), document.path))
+
+    def search(self, query: str) -> list[Document]:
+        words = set(re.findall(r"\w+", query.casefold()))
+        if not words:
+            raise ValueError("Enter a question or words to search for.")
+        matches = []
+        for document in self.list():
+            metadata = f"{document.title} {document.question} {document.description}"
+            topic_words = set(re.findall(r"\w+", metadata.casefold()))
+            content_words = set(re.findall(r"\w+", document.body.casefold()))
+            score = 3 * len(words & topic_words) + len(words & content_words)
+            if score:
+                matches.append((score, document))
+        matches.sort(key=lambda item: -item[0])
+        return [document for _, document in matches]
+
+    def file(
+        self, slug: str, title: str, description: str, question: str, body: str
+    ) -> Document:
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug) or len(slug) > 100:
+            raise ValueError("Use a short filename with lowercase letters, digits, and hyphens.")
+        relative = f"{SUBJECT}/{slug}.md"
+        with self._editing():
+            path = self.root / relative
+            if path.exists() or path.is_symlink():
+                raise ValueError("A document with that filename already exists. Open it to update it.")
+            return self._save(relative, title, description, question, body)
+
+    def update(
+        self, path: str, *, title: str | None = None, description: str | None = None,
+        question: str | None = None, body: str | None = None,
+    ) -> Document:
+        if not re.fullmatch(rf"{SUBJECT}/[a-z0-9]+(?:-[a-z0-9]+)*\.md", path):
+            raise ValueError("Choose a document in the Personal Information subject.")
+        if all(value is None for value in (title, description, question, body)):
+            raise ValueError("Supply the fields to update.")
+        with self._editing():
+            current = self.read(path)
+            return self._save(
+                path,
+                current.title if title is None else title,
+                current.description if description is None else description,
+                current.question if question is None else question,
+                current.body if body is None else body,
+            )
+
+    def _save(self, path: str, title: str, description: str, question: str, body: str) -> Document:
+        title, description, question = map(one_line, (title, description, question))
+        if not all((title, description, question, body.strip())):
+            raise ValueError("Supply a title, description, reader question, and document text.")
+        document = Document(path, title, description, question, body.strip() + "\n")
+        metadata = document.summary()
+        del metadata["path"]
+        header = yaml.safe_dump(metadata, sort_keys=False, allow_unicode=True)
+        atomic_write(self.root / path, f"---\n{header}---\n\n{document.body}")
+        self._write_map()
+        return document
+
+    def _write_map(self) -> None:
+        lines = [
+            "---", 'description: "Find personal reference documents by question."', "---", "",
+            "# Personal Information: Map", "",
+            "Find a personal reference document by the question it answers. "
+            "See the [filing rules](MAINTENANCE.md) before adding information.", "",
+            "## Where to look first", "",
+        ]
+        documents = self.list()
+        if documents:
+            lines += ["| Question | First document |", "| --- | --- |"]
+            for document in documents:
+                link = quote(PurePosixPath(document.path).relative_to(SUBJECT).as_posix())
+                lines.append(
+                    f"| {markdown_cell(document.question)} | [{markdown_cell(document.title)}]({link}) |"
+                )
+        else:
+            lines.append("No personal information documents have been filed yet.")
+        atomic_write(self.root / MAP, "\n".join(lines) + "\n")

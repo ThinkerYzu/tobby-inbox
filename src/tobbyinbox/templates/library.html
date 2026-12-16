@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ document.title if document else "Search" }} · TobbyInbox</title>
+  <style>
+    body { font: 1rem system-ui; color: #172233; background: #f7f8fa; margin: 0; }
+    main { max-width: 56rem; margin: 2rem auto; padding: 0 1rem; }
+    nav, form { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+    form { margin: 1rem 0; }
+    a { color: #154f83; }
+    [aria-current="page"] { font-weight: 700; text-decoration-thickness: 2px; }
+    article { background: white; border: 1px solid #d8dfe8; border-radius: .5rem; padding: 1rem; margin-top: 1rem; }
+    article h1 { margin: 0; }
+    input, button { font: inherit; padding: .4rem; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { text-align: left; padding: .55rem; border-bottom: 1px solid #d8dfe8; }
+    pre { overflow: auto; }
+  </style>
+</head>
+<body><main>
+  <nav aria-label="TobbyInbox">
+    <a href="/">Chat</a>
+    <a href="/todos">To-dos</a>
+    <a href="/schedule">Scheduled tasks</a>
+    <a href="/library/" aria-current="page">Library</a>
+  </nav>
+  <form method="get" action="/library/search">
+    <label for="query">Search the library</label>
+    <input id="query" name="query" value="{{ query | default('') }}" required>
+    <button>Search</button>
+  </form>
+  {% if search %}
+    <h1>Search results</h1>
+    {% if error %}<p role="alert">{{ error }}</p>
+    {% elif query %}
+      {% for item in items %}
+        <article>
+          <h2><a href="/library/{{ item.path | urlencode }}">{{ item.title }}</a></h2>
+          <p>{{ item.description or item.question }}</p>
+        </article>
+      {% else %}<p>No matching documents.</p>{% endfor %}
+    {% endif %}
+  {% else %}
+    <article>
+      {% if show_title %}<h1>{{ document.title }}</h1>{% endif %}
+      {{ content }}
+    </article>
+  {% endif %}
+</main></body>
+</html>

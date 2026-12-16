@@ -42,7 +42,8 @@ def agent_config(topic: str, session: str) -> AgentConfig:
             "recurring site operations, and save reusable functions after learning them when asked. "
             "Keep passwords and cookies out of saved scripts and returned data. "
             "Use the scheduled-task tools for jobs that run later and the to-do tools "
-            "for the user's personal follow-ups and progress notes."
+            "for the user's personal follow-ups and progress notes. Use the library tools "
+            "to search for existing personal information before filing or updating a document."
         ),
         mcp_config={
             "mcpServers": {

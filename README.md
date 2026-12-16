@@ -85,6 +85,12 @@ Open **To-dos** to create an item, update its title and details, add progress no
 
 The shared list is stored in `todos.sqlite3` under the app's state directory. Use **Scheduled tasks** for jobs that should run on the server later.
 
+## Personal Information library
+
+Open **Library**, then choose **Personal Information** to browse the question-to-document map. You can open Markdown documents and search their titles, questions, descriptions, and text. Ask the assistant to file or update a personal reference note, or to search the library for an answer.
+
+The library lives under `library/` in the app's state directory. It starts with a root map and maintenance guide and one subject directory, `personal-information/`. When the assistant files or updates a document, TobbyInbox updates the subject map.
+
 ## License
 
 TobbyInbox is available under the [MIT License](LICENSE).

@@ -1,4 +1,4 @@
-"""Expose TabBraid and the saved-script registry through one MCP session."""
+"""Expose TabBraid and application tools through one MCP session."""
 
 import argparse
 import asyncio
@@ -13,6 +13,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
 from tobbyinbox import scheduling as jobs
+from tobbyinbox.library import Library, LibraryNotFound
 from tobbyinbox.scripts import ScriptRegistry, run_script
 from tobbyinbox.todos import TodoNotFound, TodoStore
 
@@ -91,7 +92,38 @@ TODO_TOOLS = {
              {"todo_id": POSITIVE_INTEGER}, ("todo_id",)),
     )
 }
-APPLICATION_TOOLS = {**SCRIPT_TOOLS, **TASK_TOOLS, **TODO_TOOLS}
+LIBRARY_TOOLS = {
+    item.name: item
+    for item in (
+        tool("library.list", "List the Personal Information documents and their reader questions.", {}, ()),
+        tool("library.search", "Find personal information documents by question, description, or text.",
+             {"query": STRING}, ("query",)),
+        tool("library.open", "Read a Markdown document or filing guide from the library.",
+             {"path": STRING}, ("path",)),
+        tool("library.file", "File a new Markdown document under Personal Information.",
+             {"slug": STRING, "title": STRING, "description": STRING, "question": STRING, "body": STRING},
+             ("slug", "title", "description", "question", "body")),
+        tool("library.update", "Update a document in place and refresh the question map.",
+             {"path": STRING, "title": STRING, "description": STRING, "question": STRING, "body": STRING},
+             ("path",)),
+    )
+}
+APPLICATION_TOOLS = {**SCRIPT_TOOLS, **TASK_TOOLS, **TODO_TOOLS, **LIBRARY_TOOLS}
+
+
+def library_tool(name: str, args: dict, state: Path) -> dict:
+    library = Library(state)
+    if name == "library.list":
+        return {"documents": [document.summary() for document in library.list()]}
+    if name == "library.search":
+        return {"documents": [document.summary() for document in library.search(**args)]}
+    if name == "library.open":
+        return asdict(library.read(args["path"]))
+    if name == "library.file":
+        return library.file(**args).summary()
+    if name == "library.update":
+        return library.update(**args).summary()
+    raise ValueError("Unknown library tool.")
 
 
 def todo_tool(name: str, args: dict, state: Path) -> dict:
@@ -174,6 +206,8 @@ async def serve(command: str, profile: Path, database: Path, ready: Path | None)
                 try:
                     if name in TASK_TOOLS:
                         return result(scheduled_tool(name, args, database.parent, profile.name))
+                    if name in LIBRARY_TOOLS:
+                        return result(library_tool(name, args, database.parent))
                     if name in TODO_TOOLS:
                         return result(todo_tool(name, args, database.parent))
                     if name == "scripts.list":
@@ -184,7 +218,7 @@ async def serve(command: str, profile: Path, database: Path, ready: Path | None)
                         return result(registry.save(**args))
                     script = registry.get(args.pop("name"), args.pop("revision", None))
                     return await run_script(browser, script, **args)
-                except (ValueError, TodoNotFound) as error:
+                except (ValueError, TodoNotFound, LibraryNotFound) as error:
                     return result({"error": str(error)}, error=True)
 
             async def list_resources(_context, params):

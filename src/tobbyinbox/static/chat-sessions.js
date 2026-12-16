@@ -14,6 +14,13 @@
   let requestedSession = null;
   let listRequest;
 
+  chatElement.addEventListener("click", (event) => {
+    const link = event.target.closest("a");
+    if (!link || !/^\/browser\/shared\/[A-Za-z0-9_-]{32}$/.test(link.getAttribute("href"))) return;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+  });
+
   const box = R2D2Box.mount(chatElement, {
     endpoint: "/chat",
     topic,

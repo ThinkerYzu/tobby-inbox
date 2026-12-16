@@ -1,3 +1,5 @@
+import asyncio
+import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from types import SimpleNamespace
@@ -106,3 +108,39 @@ async def test_no_chat_can_use_profile_reserved_for_sign_in(upstream):
         chat_config("inbox", "main")
     with pytest.raises(SubmitRejected, match="profile is in use"):
         await chat_prompt("inbox", "another", "Read my mail.", None)
+
+
+@pytest.mark.anyio
+async def test_shared_link_requires_owner_and_done_revokes_viewer(origins, upstream, monkeypatch):
+    _, base_url = upstream
+    monkeypatch.setattr(viewer, "_session", None)
+    async with viewer.accept_shares():
+        reader, writer = await asyncio.open_unix_connection(viewer.share_socket)
+        try:
+            writer.write(json.dumps({
+                "viewer_url": base_url + "/?token=upstream",
+                "instructions": "Fill in the <sample> field.",
+            }).encode() + b"\n")
+            await writer.drain()
+            link = json.loads(await asyncio.wait_for(reader.readline(), 2))["url"]
+            assert link.startswith("/browser/shared/")
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url=APP_ORIGIN,
+            ) as client:
+                assert (await client.get(link)).status_code == 401
+                client.auth = ("tobbyinbox", "test-token")
+                page = await client.get(link)
+                assert page.status_code == 200
+                assert "Fill in the &lt;sample&gt; field." in page.text
+                assert "token=upstream" not in page.text
+                assert (await client.post(link + "/done", headers={"Origin": VIEWER_ORIGIN})).status_code == 403
+                with pytest.raises(SubmitRejected, match="shared browser step"):
+                    await chat_prompt("inbox", "main", "Continue.", None)
+                relay_token = viewer.shared.session.relay_token
+                assert (await client.post(link + "/done", headers={"Origin": APP_ORIGIN})).status_code == 303
+                assert await asyncio.wait_for(reader.read(), 2) == b""
+                assert (await client.get(link)).status_code == 410
+                assert (await client.get(f"{VIEWER_ORIGIN}/?token={relay_token}")).status_code == 404
+        finally:
+            writer.close()
+            await writer.wait_closed()

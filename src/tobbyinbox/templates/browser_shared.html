@@ -1,0 +1,16 @@
+{% extends "workspace.html" %}
+{% set active_tab = "browser" %}
+{% block title %}Shared browser · TobbyInbox{% endblock %}
+{% block content %}
+  <h1>Shared browser</h1>
+  {% if share %}
+    <p class="note">{{ share.instructions }}</p>
+    <form class="toolbar" method="post" action="{{ share.url }}/done">
+      <button>Done</button>
+    </form>
+    <iframe class="browser-viewer" src="{{ target }}" title="TabBraid browser"></iframe>
+  {% else %}
+    <p>{{ message }}</p>
+    <a href="/">Open Chat</a>
+  {% endif %}
+{% endblock %}

@@ -2,11 +2,15 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+import json
 import os
+from pathlib import Path
 import re
 import secrets
 import signal
+from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
@@ -53,33 +57,112 @@ class ViewerOrigins:
 
 @dataclass(frozen=True)
 class ViewerSession:
-    process: asyncio.subprocess.Process
+    process: asyncio.subprocess.Process | None
     upstream: str
     upstream_token: str
     relay_token: str
+    closed: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
 
     @property
     def headers(self) -> dict[str, str]:
         return {"Origin": self.upstream, "X-Viewer-Token": self.upstream_token}
 
 
+@dataclass(frozen=True)
+class SharedViewer:
+    id: str
+    instructions: str
+    session: ViewerSession
+
+    @property
+    def url(self) -> str:
+        return f"/browser/shared/{self.id}"
+
+
 class ViewerManager:
-    """Reserve the shared chat profile while a person signs in."""
+    """Serve either a standalone sign-in or the agent’s current runtime."""
 
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
         self._starting = False
         self._session: ViewerSession | None = None
         self._monitor: asyncio.Task[None] | None = None
+        self.shared: SharedViewer | None = None
+        self.share_socket: Path | None = None
 
     @property
     def current(self) -> ViewerSession | None:
+        if self.shared:
+            return self.shared.session
         session = self._session
-        return session if session and session.process.returncode is None else None
+        return session if session and session.process and session.process.returncode is None else None
 
     @property
     def reserved(self) -> bool:
         return self._starting or self.current is not None
+
+    @asynccontextmanager
+    async def accept_shares(self):
+        if ViewerOrigins.configured() is None:
+            yield
+            return
+
+        with TemporaryDirectory(prefix="tobby-share-", dir="/tmp") as directory:
+            path = Path(directory) / "viewer.sock"
+            server = await asyncio.start_unix_server(self._accept_share, path=path, limit=8192)
+            async with server:
+                self.share_socket = path
+                try:
+                    yield
+                finally:
+                    self.share_socket = None
+                    if self.shared:
+                        self.finish_share(self.shared)
+
+    async def _accept_share(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        share = None
+        try:
+            try:
+                async with asyncio.timeout(5):
+                    request = json.loads(await reader.readline())
+                instructions = request["instructions"]
+                if not isinstance(instructions, str) or not 1 <= len(instructions) <= 1000:
+                    raise ValueError
+                upstream, token = viewer_endpoint(request["viewer_url"])
+                async with self._lock:
+                    if self.reserved:
+                        raise ProfileBusy("A browser viewer is already open.")
+                    share = SharedViewer(
+                        secrets.token_urlsafe(24), instructions,
+                        ViewerSession(None, upstream, token, secrets.token_urlsafe(32)),
+                    )
+                    self.shared = share
+                reply = {"url": share.url}
+            except ProfileBusy as error:
+                reply = {"error": str(error)}
+            except (KeyError, TypeError, ValueError, TimeoutError):
+                reply = {"error": "The live browser viewer could not be shared."}
+            writer.write(json.dumps(reply).encode() + b"\n")
+            await writer.drain()
+            if share:
+                tasks = [asyncio.create_task(reader.read(1)), asyncio.create_task(share.session.closed.wait())]
+                try:
+                    await asyncio.wait(tasks, timeout=15 * 60, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    for task in tasks:
+                        task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+        except OSError:
+            pass
+        finally:
+            if share:
+                self.finish_share(share)
+            writer.close()
+
+    def finish_share(self, share: SharedViewer) -> None:
+        if self.shared is share:
+            self.shared = None
+        share.session.closed.set()
 
     async def start(
         self, url: str, release_chat: Callable[[], Awaitable[None]]
@@ -108,8 +191,10 @@ class ViewerManager:
 
     async def close(self) -> None:
         async with self._lock:
-            session = self.current
+            session = self._session
             if session:
+                session.closed.set()
+            if session and session.process and session.process.returncode is None:
                 try:
                     async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
                         await client.post(
@@ -123,17 +208,29 @@ class ViewerManager:
             self._session = self._monitor = None
 
 
+def viewer_endpoint(value: str) -> tuple[str, str]:
+    if not isinstance(value, str):
+        raise ValueError("Invalid loopback viewer URL.")
+    url = urlsplit(value)
+    token = parse_qs(url.query).get("token", [""])[0]
+    if (
+        url.scheme != "http" or url.hostname != "127.0.0.1" or not url.port
+        or url.username is not None or url.path != "/" or url.fragment or not token
+    ):
+        raise ValueError("Invalid loopback viewer URL.")
+    return f"http://127.0.0.1:{url.port}", token
+
+
 async def read_viewer_url(process: asyncio.subprocess.Process) -> tuple[str, str]:
     assert process.stdout is not None
     async for line in process.stdout:
         if b"Profile already in use:" in line:
             raise ProfileBusy("The browser profile is in use.")
         if line.startswith(b"VIEWER_URL "):
-            url = urlsplit(line.split(maxsplit=1)[1].decode().strip())
-            token = parse_qs(url.query).get("token", [""])[0]
-            if url.scheme == "http" and url.hostname == "127.0.0.1" and url.port and token:
-                return f"http://127.0.0.1:{url.port}", token
-            break
+            try:
+                return viewer_endpoint(line.split(maxsplit=1)[1].decode().strip())
+            except (IndexError, ValueError):
+                break
     raise RuntimeError("TabBraid did not start a loopback viewer.")
 
 
@@ -230,6 +327,8 @@ class ViewerGateway:
         else:
             return JSONResponse({"detail": "Viewer route unavailable."}, status_code=404)
 
+        if session.closed.is_set():
+            return JSONResponse({"detail": "Viewer unavailable."}, status_code=404)
         params = [(key, value) for key, value in request.query_params.multi_items() if key != "token"]
         if opening:
             params.append(("token", session.upstream_token))
@@ -315,6 +414,8 @@ class ViewerGateway:
 
                 async def send_input() -> None:
                     async for message in websocket.iter_text():
+                        if session.closed.is_set():
+                            return
                         await upstream.send(message)
 
                 async def send_updates() -> None:
@@ -327,6 +428,7 @@ class ViewerGateway:
                 tasks = [
                     asyncio.create_task(send_input()),
                     asyncio.create_task(send_updates()),
+                    asyncio.create_task(session.closed.wait()),
                 ]
                 try:
                     done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)

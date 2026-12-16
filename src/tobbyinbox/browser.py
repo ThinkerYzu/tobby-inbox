@@ -23,12 +23,19 @@ def tabbraid_command() -> str:
     return os.environ.get("TOBBYINBOX_TABBRAID", "tabbraid")
 
 
-def agent_config(topic: str, session: str) -> AgentConfig:
+def agent_config(topic: str, session: str, *, viewer_socket: Path | None = None) -> AgentConfig:
     state = state_path()
     work_dir = state / "agent"
     work_dir.mkdir(parents=True, exist_ok=True)
     ready = work_dir / f"mcp-ready-{secrets.token_hex(12)}"
 
+    sharing_args = ["--viewer-socket", str(viewer_socket)] if viewer_socket else []
+    sharing_prompt = (
+        " When the user needs to act on your live page, call browser.share with their instructions. "
+        "Send the returned URL as a Markdown link, then end your turn and ask them to click Done "
+        "in the viewer and tell you when to continue."
+        if viewer_socket else ""
+    )
     return AgentConfig(
         agent="claude",
         cwd=work_dir,
@@ -44,7 +51,7 @@ def agent_config(topic: str, session: str) -> AgentConfig:
             "Use the scheduled-task tools for jobs that run later and the to-do tools "
             "for the user's personal follow-ups and progress notes. Use the library tools "
             "to search for existing personal information before filing or updating a document."
-        ),
+        ) + sharing_prompt,
         mcp_config={
             "mcpServers": {
                 "tabbraid": {
@@ -56,6 +63,7 @@ def agent_config(topic: str, session: str) -> AgentConfig:
                         str(profile_path()),
                         "--database", str(state / "scripts.sqlite3"),
                         "--ready-file", str(ready),
+                        *sharing_args,
                     ],
                 },
             },

@@ -24,7 +24,7 @@ from tobbyinbox.library_web import library_router
 from tobbyinbox.schedule_web import schedule_router
 from tobbyinbox.scheduling import scheduler_lifespan
 from tobbyinbox.todos_web import todos_router
-from tobbyinbox.viewer import ProfileBusy, ViewerGateway, ViewerManager, ViewerOrigins
+from tobbyinbox.viewer import ProfileBusy, ViewerGateway, ViewerManager, ViewerOrigins, ViewerSession
 from tobbyinbox.web_ui import UI_ROOT, templates
 
 auth = HTTPBasic(realm="TobbyInbox", auto_error=False)
@@ -33,12 +33,13 @@ viewer = ViewerManager()
 
 def require_chat_profile() -> None:
     if viewer.reserved:
-        raise SubmitRejected("The browser profile is in use. Finish sign-in before using chat.")
+        action = "finish the shared browser step" if viewer.shared else "finish sign-in"
+        raise SubmitRejected(f"The browser profile is in use. Please {action} before using chat.")
 
 
 def chat_config(topic: str, session: str) -> AgentConfig:
     require_chat_profile()
-    return agent_config(topic, session)
+    return agent_config(topic, session, viewer_socket=viewer.share_socket if topic == CHAT_TOPIC else None)
 
 
 async def chat_prompt(topic: str, session: str, text: str, context: object) -> str:
@@ -56,7 +57,7 @@ chat = R2D2Box(
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
-    async with chat.lifespan(application), scheduler_lifespan():
+    async with viewer.accept_shares(), chat.lifespan(application), scheduler_lifespan():
         try:
             yield
         finally:
@@ -173,12 +174,11 @@ async def release_chat_profile() -> None:
 @web_app.get("/browser", dependencies=[Depends(require_owner)])
 async def browser(request: Request) -> HTMLResponse:
     origins = browser_origins(request)
+    share = viewer.shared
     session = viewer.current
-    target = None
-    if session:
-        target = f"{origins.viewer}/?{urlencode({'token': session.relay_token})}"
+    target = viewer_url(origins, session) if session and not share else None
     return templates.TemplateResponse(
-        request, "browser.html", {"target": target},
+        request, "browser.html", {"target": target, "share": share},
         headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},
     )
 
@@ -207,6 +207,40 @@ async def finish_browser(request: Request) -> RedirectResponse:
     browser_origins(request, require_origin=True)
     await viewer.close()
     return RedirectResponse("/", status_code=303)
+
+
+def viewer_url(origins: ViewerOrigins, session: ViewerSession) -> str:
+    return f"{origins.viewer}/?{urlencode({'token': session.relay_token})}"
+
+
+@web_app.get("/browser/shared/{share_id}", dependencies=[Depends(require_owner)])
+async def browse_shared(request: Request, share_id: str) -> HTMLResponse:
+    origins = browser_origins(request)
+    share = viewer.shared
+    if share_id == "done":
+        return templates.TemplateResponse(
+            request, "browser_shared.html", {"message": "Done. Return to the conversation and tell the assistant to continue."},
+            headers={"Cache-Control": "no-store"},
+        )
+    if share is None or share.id != share_id:
+        return templates.TemplateResponse(
+            request, "browser_shared.html", {"message": "This shared browser link has expired."},
+            status_code=410, headers={"Cache-Control": "no-store"},
+        )
+    return templates.TemplateResponse(
+        request, "browser_shared.html", {"share": share, "target": viewer_url(origins, share.session)},
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},
+    )
+
+
+@web_app.post("/browser/shared/{share_id}/done", dependencies=[Depends(require_owner)])
+async def finish_shared(request: Request, share_id: str) -> RedirectResponse:
+    browser_origins(request, require_origin=True)
+    share = viewer.shared
+    if share is None or share.id != share_id:
+        raise HTTPException(status_code=410, detail="This shared browser link has expired.")
+    viewer.finish_share(share)
+    return RedirectResponse("/browser/shared/done", status_code=303)
 
 
 app = ViewerGateway(web_app, viewer)

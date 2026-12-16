@@ -3,7 +3,9 @@
 {% block title %}Browser sign-in · TobbyInbox{% endblock %}
 {% block content %}
   <h1>Browser sign-in</h1>
-  {% if target %}
+  {% if share %}
+    <a href="{{ share.url }}" target="_blank" rel="noopener noreferrer">Open shared browser</a>
+  {% elif target %}
     <form class="toolbar" method="post" action="/browser/finish">
       <button>Finish sign-in</button>
     </form>

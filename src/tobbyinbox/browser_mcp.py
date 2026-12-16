@@ -13,6 +13,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
 from tobbyinbox import scheduling as jobs
+from tobbyinbox.browser_share import BrowserShare, share_tools
 from tobbyinbox.library import Library, LibraryNotFound
 from tobbyinbox.scripts import ScriptRegistry, run_script
 from tobbyinbox.todos import TodoNotFound, TodoStore
@@ -110,6 +111,14 @@ LIBRARY_TOOLS = {
 }
 APPLICATION_TOOLS = {**SCRIPT_TOOLS, **TASK_TOOLS, **TODO_TOOLS, **LIBRARY_TOOLS}
 
+SHARE_TOOL = tool(
+    "browser.share",
+    "Share your live TabBraid page with the user. Return the resulting URL as a chat link and ask "
+    "the user to click Done in that tab and tell you when to continue.",
+    {"runtime_id": STRING, "instructions": {**STRING, "maxLength": 1000}},
+    ("runtime_id", "instructions"),
+)
+
 
 def library_tool(name: str, args: dict, state: Path) -> dict:
     library = Library(state)
@@ -175,7 +184,11 @@ def result(data: dict, *, error: bool = False) -> types.CallToolResult:
     )
 
 
-async def serve(command: str, profile: Path, database: Path, ready: Path | None) -> None:
+async def serve(
+    command: str, profile: Path, database: Path, ready: Path | None, viewer_socket: Path | None = None,
+) -> None:
+    share = BrowserShare(viewer_socket) if viewer_socket else None
+    tools = {**APPLICATION_TOOLS, SHARE_TOOL.name: SHARE_TOOL} if share else APPLICATION_TOOLS
     registry = ScriptRegistry(database)
     child = StdioServerParameters(command=command, args=["--mcp-stdio", "--profile", str(profile)])
     async with stdio_client(child) as (child_read, child_write):
@@ -187,23 +200,41 @@ async def serve(command: str, profile: Path, database: Path, ready: Path | None)
                 # different protocol versions. Forward the cursor, not the envelope.
                 cursor = types.PaginatedRequestParams(cursor=params.cursor) if params else None
                 upstream = await browser.list_tools(params=cursor)
+                exposed = share_tools(upstream.tools) if share else upstream.tools
                 if upstream.next_cursor:
-                    return upstream
+                    return upstream.model_copy(update={"tools": exposed})
                 if ready is not None:
                     # Let the tool-list response reach the interactive client first.
                     asyncio.get_running_loop().call_later(0.05, ready.touch)
-                return types.ListToolsResult(tools=[*upstream.tools, *APPLICATION_TOOLS.values()])
+                return types.ListToolsResult(tools=[*exposed, *tools.values()])
 
             async def call_tool(_context, params):
                 name = params.name
                 args = dict(params.arguments or {})
-                if name not in APPLICATION_TOOLS:
-                    return await browser.call_tool(name, args)
+                if share and (name not in tools or name in (SHARE_TOOL.name, "scripts.run")):
+                    async with share.lock:
+                        if share.active and name != SHARE_TOOL.name:
+                            return result({"error": "The user has the shared browser until they click Done."}, error=True)
+                        if name == SHARE_TOOL.name and not share.active:
+                            runtime_id = args.get("runtime_id")
+                            if isinstance(runtime_id, str) and runtime_id == share.runtime_id:
+                                current = await browser.call_tool("page.info", {"runtime_id": runtime_id})
+                                if current.is_error:
+                                    return result({"error": "That browser page has closed. Open it before sharing."}, error=True)
+                        return await dispatch_tool(name, args)
+                return await dispatch_tool(name, args)
 
-                invalid = next(Draft202012Validator(APPLICATION_TOOLS[name].input_schema).iter_errors(args), None)
+            async def dispatch_tool(name, args):
+                if name not in tools:
+                    reply = await browser.call_tool(name, args)
+                    return share.filter_reply(name, reply) if share else reply
+
+                invalid = next(Draft202012Validator(tools[name].input_schema).iter_errors(args), None)
                 if invalid is not None:
                     return result({"error": "Invalid tool arguments."}, error=True)
                 try:
+                    if name == SHARE_TOOL.name and share:
+                        return result({"url": await share.start(**args)})
                     if name in TASK_TOOLS:
                         return result(scheduled_tool(name, args, database.parent, profile.name))
                     if name in LIBRARY_TOOLS:
@@ -236,8 +267,12 @@ async def serve(command: str, profile: Path, database: Path, ready: Path | None)
                 on_list_resources=list_resources,
                 on_read_resource=read_resource,
             )
-            async with stdio_server() as (read_stream, write_stream):
-                await server.run(read_stream, write_stream, server.create_initialization_options())
+            try:
+                async with stdio_server() as (read_stream, write_stream):
+                    await server.run(read_stream, write_stream, server.create_initialization_options())
+            finally:
+                if share:
+                    share.close()
 
 
 def main() -> None:
@@ -246,9 +281,10 @@ def main() -> None:
     parser.add_argument("--profile", type=Path, required=True)
     parser.add_argument("--database", type=Path, required=True)
     parser.add_argument("--ready-file", type=Path)
+    parser.add_argument("--viewer-socket", type=Path)
     args = parser.parse_args()
     try:
-        asyncio.run(serve(args.tabbraid, args.profile, args.database, args.ready_file))
+        asyncio.run(serve(args.tabbraid, args.profile, args.database, args.ready_file, args.viewer_socket))
     finally:
         if args.ready_file is not None:
             args.ready_file.unlink(missing_ok=True)

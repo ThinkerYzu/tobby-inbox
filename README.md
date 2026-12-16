@@ -2,6 +2,10 @@
 
 TobbyInbox is a personal assistant for messages, follow-ups, and scheduled work.
 
+## Security status
+
+TobbyInbox is an early prototype for local, single-user testing. The current version has basic access controls, including a local access token. Broader security protections are planned for a future release. Keep the app on loopback or a trusted private network, and use test accounts and data.
+
 ## Run locally
 
 Use Python 3.11 or later and Git. From the repository root, create an environment, install the app, and run its tests:
@@ -61,7 +65,7 @@ The app finds `tabbraid` on PATH. To use a custom installation, set `TOBBYINBOX_
 
 With TabBraid installed, open the **Browser** tab and enter a website URL. You can interact with the site in the viewer and sign in there when needed. Choose **Close browser** to stop the standalone browser session and release the profile for chat. TabBraid keeps saved cookies for later sessions. Finish any active chat turn before opening the viewer.
 
-For server hosting, set `TOBBYINBOX_APP_ORIGIN` and `TOBBYINBOX_VIEWER_ORIGIN` to distinct, same-site HTTPS origins. Route both hosts to the same TobbyInbox ASGI process. The reverse proxy must preserve the external host and scheme, support WebSocket upgrades and streaming HTTP, and omit viewer query strings from access logs. Keep TabBraid itself on the server's loopback interface. The embedded viewer supports WebSocket and TabBraid's HTTP polling fallback.
+For a private test deployment behind a reverse proxy, set `TOBBYINBOX_APP_ORIGIN` and `TOBBYINBOX_VIEWER_ORIGIN` to distinct, same-site HTTPS origins. Route both hosts to the same TobbyInbox ASGI process. The reverse proxy must preserve the external host and scheme, support WebSocket upgrades and streaming HTTP, and omit viewer query strings from access logs. Keep TabBraid itself on the server's loopback interface. The embedded viewer supports WebSocket and TabBraid's HTTP polling fallback.
 
 ## Work on a page with the assistant
 

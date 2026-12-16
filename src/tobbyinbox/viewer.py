@@ -1,0 +1,342 @@
+"""Reserve the sign-in profile and relay the embedded TabBraid viewer."""
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+import os
+import re
+import secrets
+import signal
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+import httpx
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response, StreamingResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.websockets import WebSocket, WebSocketDisconnect, WebSocketState
+from websockets.asyncio.client import connect
+from websockets.exceptions import WebSocketException
+
+from tobbyinbox.browser import profile_path, tabbraid_command
+
+
+class ProfileBusy(RuntimeError):
+    """The profile is in use by a browser operation."""
+
+
+@dataclass(frozen=True)
+class ViewerOrigins:
+    app: str
+    viewer: str
+
+    @classmethod
+    def configured(cls) -> "ViewerOrigins | None":
+        app = os.environ.get("TOBBYINBOX_APP_ORIGIN", "")
+        viewer = os.environ.get("TOBBYINBOX_VIEWER_ORIGIN", "")
+        if not app and not viewer:
+            return None
+        for origin in (app, viewer):
+            url = urlsplit(origin)
+            if (
+                url.scheme not in ("http", "https")
+                or not url.hostname
+                or url.username is not None
+                or url.path
+                or url.query
+                or url.fragment
+            ):
+                raise ValueError("Set both origins to complete HTTP(S) origins without paths.")
+        if urlsplit(app).netloc == urlsplit(viewer).netloc:
+            raise ValueError("The app and viewer must have distinct hosts or ports.")
+        return cls(app, viewer)
+
+
+@dataclass(frozen=True)
+class ViewerSession:
+    process: asyncio.subprocess.Process
+    upstream: str
+    upstream_token: str
+    relay_token: str
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return {"Origin": self.upstream, "X-Viewer-Token": self.upstream_token}
+
+
+class ViewerManager:
+    """Reserve the main chat profile while a person signs in."""
+
+    def __init__(self) -> None:
+        self._lock = asyncio.Lock()
+        self._starting = False
+        self._session: ViewerSession | None = None
+        self._monitor: asyncio.Task[None] | None = None
+
+    @property
+    def current(self) -> ViewerSession | None:
+        session = self._session
+        return session if session and session.process.returncode is None else None
+
+    @property
+    def reserved(self) -> bool:
+        return self._starting or self.current is not None
+
+    async def start(
+        self, url: str, release_chat: Callable[[], Awaitable[None]]
+    ) -> None:
+        async with self._lock:
+            if self.current:
+                raise ProfileBusy("The browser is already open.")
+            self._starting = True
+            process = None
+            try:
+                await release_chat()
+                process = await asyncio.create_subprocess_exec(
+                    tabbraid_command(), "--profile", str(profile_path("inbox", "main")), url,
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                )
+                async with asyncio.timeout(30):
+                    upstream, token = await read_viewer_url(process)
+                self._session = ViewerSession(process, upstream, token, secrets.token_urlsafe(32))
+                self._monitor = asyncio.create_task(drain_viewer(process))
+            except BaseException:
+                if process is not None:
+                    await stop_process(process)
+                raise
+            finally:
+                self._starting = False
+
+    async def close(self) -> None:
+        async with self._lock:
+            session = self.current
+            if session:
+                try:
+                    async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
+                        await client.post(
+                            session.upstream + "/api/stop", headers=session.headers, json={}
+                        )
+                    await asyncio.wait_for(session.process.wait(), timeout=6)
+                except (httpx.HTTPError, TimeoutError):
+                    await stop_process(session.process)
+            if self._monitor:
+                await self._monitor
+            self._session = self._monitor = None
+
+
+async def read_viewer_url(process: asyncio.subprocess.Process) -> tuple[str, str]:
+    assert process.stdout is not None
+    async for line in process.stdout:
+        if b"Profile already in use:" in line:
+            raise ProfileBusy("The browser profile is in use.")
+        if line.startswith(b"VIEWER_URL "):
+            url = urlsplit(line.split(maxsplit=1)[1].decode().strip())
+            token = parse_qs(url.query).get("token", [""])[0]
+            if url.scheme == "http" and url.hostname == "127.0.0.1" and url.port and token:
+                return f"http://127.0.0.1:{url.port}", token
+            break
+    raise RuntimeError("TabBraid did not start a loopback viewer.")
+
+
+async def drain_viewer(process: asyncio.subprocess.Process) -> None:
+    assert process.stdout is not None
+    while await process.stdout.read(8192):
+        pass
+    await process.wait()
+
+
+async def stop_process(process: asyncio.subprocess.Process) -> None:
+    if process.returncode is not None:
+        return
+    try:
+        process.send_signal(signal.SIGINT)
+    except ProcessLookupError:
+        pass
+    try:
+        await asyncio.wait_for(process.wait(), timeout=5)
+    except TimeoutError:
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+        await process.wait()
+
+
+ASSETS = {"/", "/frame", "/viewer.js", "/media.js", "/webgl.js", "/adopted.js", "/canvas2d.js"}
+API = {
+    "/api/runtimes", "/api/attach", "/api/poll", "/api/input", "/api/detach",
+    "/api/navigate", "/api/media-type", "/api/media-events", "/api/webgl",
+    "/api/webgl-lost",
+}
+COOKIE = "tobbyinbox_viewer"
+
+
+def matches(supplied: str, expected: str) -> bool:
+    return secrets.compare_digest(supplied.encode(), expected.encode())
+
+
+class ViewerGateway:
+    """Route the viewer origin separately from the main application."""
+
+    def __init__(self, app: ASGIApp, manager: ViewerManager) -> None:
+        self.app = app
+        self.manager = manager
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        origins = ViewerOrigins.configured()
+        if (
+            origins is None
+            or scope["type"] not in ("http", "websocket")
+            or dict(scope["headers"]).get(b"host", b"").decode() != urlsplit(origins.viewer).netloc
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        if scope["type"] == "websocket":
+            await self.websocket(WebSocket(scope, receive, send), origins)
+        else:
+            response = await self.http(Request(scope, receive), origins)
+            await response(scope, receive, send)
+
+    async def http(self, request: Request, origins: ViewerOrigins) -> Response:
+        session = self.manager.current
+        path = request.url.path
+        if not session or str(request.base_url).rstrip("/") != origins.viewer:
+            return JSONResponse({"detail": "Viewer unavailable."}, status_code=404)
+        opening = request.method == "GET" and path == "/"
+        credential = (
+            request.query_params.get("token", "") if opening else request.cookies.get(COOKIE, "")
+        )
+        origin = request.headers.get("origin")
+        if (
+            not matches(credential, session.relay_token)
+            or origin not in (None, origins.viewer)
+            or (request.method == "POST" and origin != origins.viewer)
+            or (path in API and not matches(
+                request.headers.get("x-viewer-token", ""), session.relay_token
+            ))
+        ):
+            return JSONResponse({"detail": "Viewer access denied."}, status_code=403)
+
+        media = re.fullmatch(r"/media/[A-Za-z0-9_-]+", path) is not None
+        if request.method == "GET" and (path in ASSETS or path in API or media):
+            data = None
+        elif request.method == "POST" and path in API:
+            chunks = bytearray()
+            async for chunk in request.stream():
+                chunks.extend(chunk)
+                if len(chunks) > 16 * 1024 * 1024:
+                    return JSONResponse({"detail": "Request too large."}, status_code=413)
+            data = bytes(chunks)
+        else:
+            return JSONResponse({"detail": "Viewer route unavailable."}, status_code=404)
+
+        params = [(key, value) for key, value in request.query_params.multi_items() if key != "token"]
+        if opening:
+            params.append(("token", session.upstream_token))
+        headers = {**session.headers, "Accept-Encoding": "identity"}
+        for key in ("range", "content-type"):
+            if key in request.headers:
+                headers[key] = request.headers[key]
+        client = httpx.AsyncClient(timeout=45, trust_env=False)
+        try:
+            upstream = await client.send(
+                client.build_request(
+                    request.method, session.upstream + path, params=params,
+                    headers=headers, content=data,
+                ),
+                stream=media,
+            )
+        except httpx.HTTPError:
+            await client.aclose()
+            return JSONResponse({"detail": "TabBraid viewer disconnected."}, status_code=502)
+
+        outgoing = {
+            key: value for key, value in upstream.headers.items()
+            if key in {
+                "content-type", "content-security-policy", "content-range", "accept-ranges",
+                "retry-after", "referrer-policy", "x-content-type-options",
+            }
+        }
+        outgoing["cache-control"] = "no-store"
+        if media:
+            if "content-length" in upstream.headers:
+                outgoing["content-length"] = upstream.headers["content-length"]
+
+            async def media_chunks():
+                try:
+                    async for chunk in upstream.aiter_raw():
+                        yield chunk
+                finally:
+                    await upstream.aclose()
+                    await client.aclose()
+
+            return StreamingResponse(media_chunks(), upstream.status_code, headers=outgoing)
+
+        await client.aclose()
+        if path in ("/", "/frame") and "content-security-policy" in outgoing:
+            outgoing["content-security-policy"] = outgoing["content-security-policy"].replace(
+                "frame-ancestors 'self'", f"frame-ancestors 'self' {origins.app}"
+            )
+        body = upstream.content
+        if path == "/viewer.js":
+            # The published viewer uses an explicit ws:// URL.
+            body = body.replace(
+                b'"ws://" + location.host',
+                b'(location.protocol === "https:" ? "wss://" : "ws://") + location.host',
+            )
+        response = Response(body, upstream.status_code, headers=outgoing)
+        if opening:
+            response.set_cookie(
+                COOKIE, session.relay_token, httponly=True, samesite="strict",
+                secure=origins.viewer.startswith("https:"),
+            )
+        return response
+
+    async def websocket(self, websocket: WebSocket, origins: ViewerOrigins) -> None:
+        session = self.manager.current
+        scheme = "https" if websocket.url.scheme == "wss" else "http"
+        if (
+            not session
+            or websocket.url.path != "/api/ws"
+            or f"{scheme}://{websocket.url.netloc}" != origins.viewer
+            or websocket.headers.get("origin") != origins.viewer
+            or not matches(websocket.cookies.get(COOKIE, ""), session.relay_token)
+            or not matches(websocket.query_params.get("token", ""), session.relay_token)
+        ):
+            await websocket.close(code=1008)
+            return
+        url = session.upstream.replace("http://", "ws://", 1)
+        query = urlencode({"token": session.upstream_token})
+        try:
+            async with connect(
+                f"{url}/api/ws?{query}", origin=session.upstream, proxy=None, max_size=32 * 1024 * 1024
+            ) as upstream:
+                await websocket.accept()
+
+                async def send_input() -> None:
+                    async for message in websocket.iter_text():
+                        await upstream.send(message)
+
+                async def send_updates() -> None:
+                    async for message in upstream:
+                        if isinstance(message, str):
+                            await websocket.send_text(message)
+                        else:
+                            await websocket.send_bytes(message)
+
+                tasks = [
+                    asyncio.create_task(send_input()),
+                    asyncio.create_task(send_updates()),
+                ]
+                try:
+                    done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                    for task in done:
+                        task.result()
+                finally:
+                    for task in tasks:
+                        task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+        except (OSError, WebSocketException, WebSocketDisconnect):
+            pass
+        if websocket.client_state != WebSocketState.DISCONNECTED:
+            await websocket.close()

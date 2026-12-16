@@ -1,23 +1,58 @@
 """ASGI entry point for the TobbyInbox web UI."""
 
+from contextlib import asynccontextmanager
 import hmac
+from html import escape
 import os
 import secrets
 from typing import Annotated
+from urllib.parse import urlencode, urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from r2d2box import R2D2Box
+from r2d2box import AgentConfig, FileTranscriptStore, R2D2Box, SubmitRejected
 from starlette.requests import HTTPConnection
 from starlette.types import Receive, Scope, Send
 from starlette.websockets import WebSocket
 
-from tobbyinbox.browser import agent_config
+from tobbyinbox.browser import agent_config, state_path
+from tobbyinbox.viewer import ProfileBusy, ViewerGateway, ViewerManager, ViewerOrigins
 
 auth = HTTPBasic(realm="TobbyInbox", auto_error=False)
-chat = R2D2Box(agent_config)
-app = FastAPI(title="TobbyInbox", openapi_url=None, lifespan=chat.lifespan)
+viewer = ViewerManager()
+
+
+def require_chat_profile(topic: str, session: str) -> None:
+    if (topic, session) == ("inbox", "main") and viewer.reserved:
+        raise SubmitRejected("The browser profile is in use. Finish sign-in before using chat.")
+
+
+def chat_config(topic: str, session: str) -> AgentConfig:
+    require_chat_profile(topic, session)
+    return agent_config(topic, session)
+
+
+def chat_prompt(topic: str, session: str, text: str, context: object) -> str:
+    require_chat_profile(topic, session)
+    return text
+
+
+chat = R2D2Box(
+    chat_config, build_prompt=chat_prompt, store=FileTranscriptStore(state_path() / "chat")
+)
+
+
+@asynccontextmanager
+async def lifespan(application: FastAPI):
+    async with chat.lifespan(application):
+        try:
+            yield
+        finally:
+            await viewer.close()
+
+
+web_app = FastAPI(title="TobbyInbox", openapi_url=None, lifespan=lifespan)
 
 CHAT_COOKIE = "tobbyinbox_chat"
 
@@ -72,10 +107,10 @@ async def protected_chat(scope: Scope, receive: Receive, send: Send) -> None:
     await chat.router(scope, receive, send)
 
 
-app.mount("/chat", protected_chat)
+web_app.mount("/chat", protected_chat)
 
 
-@app.get("/")
+@web_app.get("/")
 def inbox(
     connection: HTTPConnection, access_token: Annotated[str, Depends(require_owner)]
 ) -> HTMLResponse:
@@ -95,6 +130,7 @@ def inbox(
 <body>
   <main>
     <h1>TobbyInbox</h1>
+    <p><a href="/browser">Browser sign-in</a></p>
     <div id="chat"></div>
   </main>
   <script src="/chat/static/vendor/marked.min.js"></script>
@@ -121,3 +157,81 @@ def inbox(
         samesite="strict",
     )
     return response
+
+
+def browser_origins(request: Request, *, require_origin: bool = False) -> ViewerOrigins:
+    origins = ViewerOrigins.configured()
+    if origins is None:
+        raise HTTPException(status_code=503, detail="Start the app with a viewer origin.")
+    if str(request.base_url).rstrip("/") != origins.app or (
+        require_origin and request.headers.get("origin") != origins.app
+    ):
+        raise HTTPException(status_code=403, detail="Browser origin is not authorized.")
+    return origins
+
+
+async def release_chat_profile() -> None:
+    for session in chat.host.live_sessions("inbox"):
+        if session.name == "main" and session.active:
+            raise ProfileBusy("Chat is using the browser profile. Let the current turn finish.")
+    await chat.host.close_session("inbox", "main")
+
+
+@web_app.get("/browser", dependencies=[Depends(require_owner)])
+async def browser(request: Request) -> HTMLResponse:
+    origins = browser_origins(request)
+    session = viewer.current
+    if session:
+        target = escape(f"{origins.viewer}/?{urlencode({'token': session.relay_token})}", quote=True)
+        content = f"""
+          <form method="post" action="/browser/finish">
+            <button>Finish sign-in</button>
+          </form>
+          <iframe src="{target}" title="TabBraid browser"
+            style="display:block;width:100%;height:75vh;border:1px solid"></iframe>
+        """
+    else:
+        content = """
+          <form method="post" action="/browser/start">
+            <label>Website <input name="url" type="url" value="https://mail.google.com/" required></label>
+            <button>Open browser</button>
+          </form>
+        """
+    return HTMLResponse(
+        f"""<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Browser sign-in · TobbyInbox</title></head>
+<body><main><h1>Browser sign-in</h1><p><a href="/">Back to chat</a></p>{content}</main></body>
+</html>""",
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},
+    )
+
+
+@web_app.post("/browser/start", dependencies=[Depends(require_owner)])
+async def start_browser(request: Request, url: Annotated[str, Form()]) -> RedirectResponse:
+    browser_origins(request, require_origin=True)
+    try:
+        target = urlsplit(url.strip())
+        valid = target.scheme in ("http", "https") and target.hostname and target.username is None
+    except ValueError:
+        valid = False
+    if not valid:
+        raise HTTPException(status_code=422, detail="Enter an HTTP or HTTPS website URL.")
+    try:
+        await viewer.start(url.strip(), release_chat_profile)
+    except ProfileBusy as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except (OSError, RuntimeError, TimeoutError) as error:
+        raise HTTPException(status_code=502, detail="Could not start the TabBraid browser.") from error
+    return RedirectResponse("/browser", status_code=303)
+
+
+@web_app.post("/browser/finish", dependencies=[Depends(require_owner)])
+async def finish_browser(request: Request) -> RedirectResponse:
+    browser_origins(request, require_origin=True)
+    await viewer.close()
+    return RedirectResponse("/", status_code=303)
+
+
+app = ViewerGateway(web_app, viewer)

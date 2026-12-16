@@ -1,0 +1,107 @@
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from r2d2box import SubmitRejected
+
+from tobbyinbox.app import app, chat_config, chat_prompt, viewer
+from tobbyinbox.viewer import ViewerSession
+
+APP_ORIGIN = "http://app.example.test"
+VIEWER_ORIGIN = "http://viewer.example.test"
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.fixture
+def origins(monkeypatch):
+    monkeypatch.setenv("TOBBYINBOX_APP_ORIGIN", APP_ORIGIN)
+    monkeypatch.setenv("TOBBYINBOX_VIEWER_ORIGIN", VIEWER_ORIGIN)
+    monkeypatch.setenv("TOBBYINBOX_ACCESS_TOKEN", "test-token")
+
+
+@pytest.fixture
+def upstream(monkeypatch):
+    calls = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            calls.append((self.path, self.headers["Origin"], self.headers["X-Viewer-Token"]))
+            self.send_response(200)
+            self.send_header("Content-Security-Policy", "script-src 'none'; frame-ancestors 'self'")
+            self.end_headers()
+            self.wfile.write(b"TabBraid viewer")
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        base_url = f"http://127.0.0.1:{server.server_port}"
+        process = SimpleNamespace(returncode=None)
+        monkeypatch.setattr(viewer, "_session", ViewerSession(process, base_url, "upstream", "relay"))
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield calls, base_url
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@pytest.mark.anyio
+async def test_browser_form_checks_owner_and_origin(origins):
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=APP_ORIGIN,
+    ) as client:
+        assert (await client.get("/browser")).status_code == 401
+        client.auth = ("tobbyinbox", "test-token")
+        assert (await client.get("/browser")).status_code == 200
+        denied = await client.post(
+            "/browser/start", data={"url": "https://example.test/"},
+            headers={"Origin": VIEWER_ORIGIN},
+        )
+        assert denied.status_code == 403
+
+
+@pytest.mark.anyio
+async def test_viewer_relay_maps_credentials_and_preserves_frame_policy(origins, upstream):
+    calls, base_url = upstream
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=VIEWER_ORIGIN,
+    ) as client:
+        assert (await client.get("/")).status_code == 403
+        shell = await client.get("/?token=relay")
+        assert shell.status_code == 200
+        assert "upstream" not in shell.headers["set-cookie"]
+        assert f"frame-ancestors 'self' {APP_ORIGIN}" in shell.headers["content-security-policy"]
+        frame = await client.get("/frame")
+        assert frame.status_code == 200
+        assert "script-src 'none'" in frame.headers["content-security-policy"]
+        assert (await client.get("/api/poll")).status_code == 403
+        poll = await client.get(
+            "/api/poll?after=0", headers={"Origin": VIEWER_ORIGIN, "X-Viewer-Token": "relay"},
+        )
+        assert poll.status_code == 200
+        assert (await client.get("/mcp")).status_code == 404
+        denied = await client.post(
+            "/api/input", json={}, headers={"Origin": APP_ORIGIN, "X-Viewer-Token": "relay"},
+        )
+        assert denied.status_code == 403
+
+    assert calls == [
+        ("/?token=upstream", base_url, "upstream"),
+        ("/frame", base_url, "upstream"),
+        ("/api/poll?after=0", base_url, "upstream"),
+    ]
+
+
+def test_chat_cannot_spawn_on_reserved_profile(upstream):
+    with pytest.raises(SubmitRejected, match="profile is in use"):
+        chat_config("inbox", "main")
+    with pytest.raises(SubmitRejected, match="profile is in use"):
+        chat_prompt("inbox", "main", "Read my mail.", None)

@@ -7,9 +7,21 @@ from pathlib import Path
 from r2d2box import AgentConfig
 
 
-def agent_config(topic: str, session: str) -> AgentConfig:
-    state = Path(os.environ.get("TOBBYINBOX_STATE_DIR", ".tobbyinbox")).resolve()
+def state_path() -> Path:
+    return Path(os.environ.get("TOBBYINBOX_STATE_DIR", ".tobbyinbox")).resolve()
+
+
+def profile_path(topic: str, session: str) -> Path:
     profile_key = hashlib.sha256(f"{topic}\0{session}".encode()).hexdigest()
+    return state_path() / "profiles" / profile_key
+
+
+def tabbraid_command() -> str:
+    return os.environ.get("TOBBYINBOX_TABBRAID", "tabbraid")
+
+
+def agent_config(topic: str, session: str) -> AgentConfig:
+    state = state_path()
     work_dir = state / "agent"
     work_dir.mkdir(parents=True, exist_ok=True)
 
@@ -27,11 +39,11 @@ def agent_config(topic: str, session: str) -> AgentConfig:
         mcp_config={
             "mcpServers": {
                 "tabbraid": {
-                    "command": os.environ.get("TOBBYINBOX_TABBRAID", "tabbraid"),
+                    "command": tabbraid_command(),
                     "args": [
                         "--mcp-stdio",
                         "--profile",
-                        str(state / "profiles" / profile_key),
+                        str(profile_path(topic, session)),
                     ],
                 },
             },

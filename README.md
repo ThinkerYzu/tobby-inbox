@@ -18,10 +18,10 @@ Set a local access token and run the web app:
 ```sh
 export TOBBYINBOX_ACCESS_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 printf 'Local access token: %s\n' "$TOBBYINBOX_ACCESS_TOKEN"
-python -m uvicorn tobbyinbox.app:app --host 127.0.0.1 --port 8080
+python -m tobbyinbox
 ```
 
-Open [the local app](http://127.0.0.1:8080/) and sign in as `tobbyinbox` with the token printed in your terminal. Use loopback for this HTTP development server. The chat panel connects to the app through its WebSocket.
+Open [the local app](http://127.0.0.1:8080/) and sign in as `tobbyinbox` with the token printed in your terminal. The development launcher serves the main app on port 8080 and the embedded viewer on port 8081, both on loopback. Use `--port` and `--viewer-port` to change the ports.
 
 ## Local message fixture
 
@@ -50,3 +50,9 @@ Start the app and the fixture servers as above. In the app's chat, submit:
 The assistant should open **Room booking for Thursday** and report that Avery wants a reply confirming whether the room is still needed by Wednesday at noon.
 
 The app finds `tabbraid` on PATH. To use a custom installation, set `TOBBYINBOX_TABBRAID` to its executable. TabBraid gets a dedicated profile under the ignored `.tobbyinbox/` directory for each chat session. To use a fresh state directory, set `TOBBYINBOX_STATE_DIR` before starting the app. The default test suite uses local synthetic data and runs without a live Claude Code session.
+
+## Embedded browser sign-in
+
+With TabBraid installed, choose **Browser sign-in** in the web UI. Enter the website URL, open the viewer, and sign in directly on the website inside the frame. Choose **Finish sign-in** to release the profile for chat. The next TabBraid launch can use the profile's saved cookies while the website accepts them. Finish any active chat turn before starting sign-in.
+
+For server hosting, set `TOBBYINBOX_APP_ORIGIN` and `TOBBYINBOX_VIEWER_ORIGIN` to distinct, same-site HTTPS origins. Route both hosts to the same TobbyInbox ASGI process. The reverse proxy must preserve the external host and scheme, support WebSocket upgrades and streaming HTTP, and omit viewer query strings from access logs. Keep TabBraid itself on the server's loopback interface. The embedded viewer supports WebSocket and TabBraid's HTTP polling fallback.

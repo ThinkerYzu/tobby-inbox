@@ -1,16 +1,14 @@
 """Browse and search the library from the authenticated web UI."""
 
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.templating import Jinja2Templates
 from markdown_it import MarkdownIt
 from markupsafe import Markup
 
 from tobbyinbox.browser import state_path
 from tobbyinbox.library import Library, LibraryNotFound
+from tobbyinbox.web_ui import templates
 
-templates = Jinja2Templates(directory=Path(__file__).with_name("templates"))
 markdown = MarkdownIt("commonmark", {"html": False}).enable("table")
 
 

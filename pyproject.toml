@@ -43,4 +43,4 @@ where = ["src"]
 testpaths = ["tests"]
 
 [tool.setuptools.package-data]
-tobbyinbox = ["templates/*.html"]
+tobbyinbox = ["templates/*.html", "static/*.css", "static/*.js"]

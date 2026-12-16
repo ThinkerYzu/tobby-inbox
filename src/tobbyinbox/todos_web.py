@@ -1,17 +1,14 @@
 """Owner interface for personal to-dos."""
 
-from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from fastapi.templating import Jinja2Templates
 
 from tobbyinbox.browser import state_path
 from tobbyinbox.todos import TodoNotFound, TodoStore
 from tobbyinbox.web_access import same_origin
-
-templates = Jinja2Templates(directory=Path(__file__).with_name("templates"))
+from tobbyinbox.web_ui import templates
 
 
 def open_todos() -> TodoStore:

@@ -1,21 +1,18 @@
 """Owner interface for tasks, results, and scheduler notifications."""
 
 import json
-from pathlib import Path
 from typing import Annotated
 
 from ai_crontab import core, model
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 from tobbyinbox import scheduling as jobs
 from tobbyinbox.browser import profile_path
 from tobbyinbox.scripts import ScriptRegistry
 from tobbyinbox.web_access import same_origin
-
-templates = Jinja2Templates(directory=Path(__file__).with_name("templates"))
+from tobbyinbox.web_ui import templates
 
 
 class TaskForm(BaseModel):

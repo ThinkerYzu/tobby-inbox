@@ -1,0 +1,18 @@
+{% extends "workspace.html" %}
+{% set active_tab = "browser" %}
+{% block title %}Browser sign-in · TobbyInbox{% endblock %}
+{% block content %}
+  <h1>Browser sign-in</h1>
+  {% if target %}
+    <form class="toolbar" method="post" action="/browser/finish">
+      <button>Finish sign-in</button>
+    </form>
+    <iframe class="browser-viewer" src="{{ target }}" title="TabBraid browser"></iframe>
+  {% else %}
+    <form class="toolbar" method="post" action="/browser/start">
+      <label for="website">Website</label>
+      <input id="website" name="url" type="url" value="https://mail.google.com/" required>
+      <button>Open browser</button>
+    </form>
+  {% endif %}
+{% endblock %}

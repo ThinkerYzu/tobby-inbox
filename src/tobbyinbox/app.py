@@ -2,7 +2,6 @@
 
 from contextlib import asynccontextmanager
 import hmac
-from html import escape
 import os
 import secrets
 from typing import Annotated
@@ -11,6 +10,7 @@ from urllib.parse import urlencode, urlsplit
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.staticfiles import StaticFiles
 from r2d2box import AgentConfig, FileTranscriptStore, R2D2Box, SubmitRejected
 from starlette.requests import HTTPConnection
 from starlette.types import Receive, Scope, Send
@@ -22,6 +22,7 @@ from tobbyinbox.schedule_web import schedule_router
 from tobbyinbox.scheduling import scheduler_lifespan
 from tobbyinbox.todos_web import todos_router
 from tobbyinbox.viewer import ProfileBusy, ViewerGateway, ViewerManager, ViewerOrigins
+from tobbyinbox.web_ui import UI_ROOT, templates
 
 auth = HTTPBasic(realm="TobbyInbox", auto_error=False)
 viewer = ViewerManager()
@@ -112,6 +113,7 @@ async def protected_chat(scope: Scope, receive: Receive, send: Send) -> None:
 
 
 web_app.mount("/chat", protected_chat)
+web_app.mount("/static", StaticFiles(directory=UI_ROOT / "static"), name="static")
 web_app.include_router(schedule_router(require_owner))
 web_app.include_router(todos_router(require_owner))
 web_app.include_router(library_router(require_owner))
@@ -119,69 +121,16 @@ web_app.include_router(library_router(require_owner))
 
 @web_app.get("/")
 def inbox(
-    connection: HTTPConnection, access_token: Annotated[str, Depends(require_owner)]
+    request: Request, access_token: Annotated[str, Depends(require_owner)]
 ) -> HTMLResponse:
-    response = HTMLResponse(
-        """<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TobbyInbox</title>
-  <link rel="stylesheet" href="/chat/static/r2d2box.css">
-  <style>
-    main { max-width: 56rem; margin: 2rem auto; padding: 0 1rem; }
-    #chat { height: 70vh; min-height: 20rem; }
-  </style>
-</head>
-<body>
-  <main>
-    <h1>TobbyInbox</h1>
-    <nav aria-label="TobbyInbox">
-      <a href="/browser">Browser sign-in</a>
-      <a href="/todos">To-dos</a>
-      <a href="/library/">Library</a>
-      <a href="/schedule">Scheduled tasks</a>
-      <a href="/schedule/results">Results <span id="results-count"></span></a>
-      <a href="/schedule/notifications">Notifications <span id="notifications-count"></span></a>
-    </nav>
-    <div id="chat"></div>
-  </main>
-  <script src="/chat/static/vendor/marked.min.js"></script>
-  <script src="/chat/static/vendor/purify.min.js"></script>
-  <script src="/chat/static/r2d2box.js"></script>
-  <script>
-    async function updateScheduleCounts() {
-      try {
-        const response = await fetch("/schedule/counts");
-        if (!response.ok) return;
-        const counts = await response.json();
-        for (const tab of ["results", "notifications"]) {
-          document.getElementById(tab + "-count").textContent =
-            counts[tab] === 0 ? "(0)" : "(" + counts[tab] + " new)";
-        }
-      } catch {
-        // A transient scheduler error should leave chat usable.
-      }
-    }
-    updateScheduleCounts();
-    setInterval(updateScheduleCounts, 15000);
-    R2D2Box.mount(document.getElementById("chat"), {
-      endpoint: "/chat",
-      topic: "inbox",
-      session: "main",
-    });
-  </script>
-</body>
-</html>
-""",
-        headers={"Cache-Control": "no-store"},
+    response = templates.TemplateResponse(
+        request, "chat.html", headers={"Cache-Control": "no-store"}
     )
     response.set_cookie(
         CHAT_COOKIE,
         chat_ticket(access_token),
         path="/chat",
-        secure=connection.url.scheme == "https",
+        secure=request.url.scheme == "https",
         httponly=True,
         samesite="strict",
     )
@@ -210,29 +159,11 @@ async def release_chat_profile() -> None:
 async def browser(request: Request) -> HTMLResponse:
     origins = browser_origins(request)
     session = viewer.current
+    target = None
     if session:
-        target = escape(f"{origins.viewer}/?{urlencode({'token': session.relay_token})}", quote=True)
-        content = f"""
-          <form method="post" action="/browser/finish">
-            <button>Finish sign-in</button>
-          </form>
-          <iframe src="{target}" title="TabBraid browser"
-            style="display:block;width:100%;height:75vh;border:1px solid"></iframe>
-        """
-    else:
-        content = """
-          <form method="post" action="/browser/start">
-            <label>Website <input name="url" type="url" value="https://mail.google.com/" required></label>
-            <button>Open browser</button>
-          </form>
-        """
-    return HTMLResponse(
-        f"""<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>Browser sign-in · TobbyInbox</title></head>
-<body><main><h1>Browser sign-in</h1><p><a href="/">Back to chat</a></p>{content}</main></body>
-</html>""",
+        target = f"{origins.viewer}/?{urlencode({'token': session.relay_token})}"
+    return templates.TemplateResponse(
+        request, "browser.html", {"target": target},
         headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},
     )
 

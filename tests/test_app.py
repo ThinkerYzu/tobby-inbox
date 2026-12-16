@@ -57,6 +57,10 @@ async def test_owner_can_open_inbox(client, monkeypatch):
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
     assert "<h1>TobbyInbox</h1>" in response.text
+    assert '<a href="/" aria-current="page">Chat' in response.text
+    assert '<a href="/browser">Browser sign-in' in response.text
+    assert (await client.get("/static/workspace.css")).status_code == 200
+    assert (await client.get("/static/workspace.js")).status_code == 200
 
 
 @pytest.mark.anyio

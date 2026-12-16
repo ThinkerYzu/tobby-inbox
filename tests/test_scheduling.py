@@ -116,9 +116,11 @@ async def test_results_and_notifications_have_independent_read_state(schedule_cl
     headers = {"Origin": APP_ORIGIN}
     result = await client.post(f"/schedule/results/{run_id}/open", headers=headers, follow_redirects=True)
     assert result.status_code == 200 and "The run had &amp;6 results." in result.text
+    assert '<a href="/schedule/results" aria-current="location">Results' in result.text
     assert (await client.get("/schedule/counts")).json() == {"results": 0, "notifications": 1}
     note = await client.post(f"/schedule/notifications/{note_id}/open", headers=headers, follow_redirects=True)
     assert note.status_code == 200 and "Needs attention." in note.text
+    assert '<a href="/schedule/notifications" aria-current="location">Notifications' in note.text
     assert (await client.get("/schedule/counts")).json() == {"results": 0, "notifications": 0}
 
 

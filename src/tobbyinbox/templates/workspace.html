@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}TobbyInbox{% endblock %}</title>
+  <link rel="stylesheet" href="/static/workspace.css">
+  <script src="/static/workspace.js" defer></script>
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <header class="workspace-header">
+    <div class="workspace-brand">
+      {% if active_tab == "chat" %}<h1>TobbyInbox</h1>{% else %}<a href="/">TobbyInbox</a>{% endif %}
+    </div>
+    <nav class="workspace-tabs" aria-label="Workspace">
+      {% for key, href, label in (
+        ("chat", "/", "Chat"),
+        ("browser", "/browser", "Browser sign-in"),
+        ("todos", "/todos", "To-dos"),
+        ("library", "/library/", "Library"),
+        ("tasks", "/schedule", "Scheduled tasks"),
+        ("results", "/schedule/results", "Results"),
+        ("notifications", "/schedule/notifications", "Notifications")
+      ) %}
+        <a href="{{ href }}"{% if key == active_tab %} aria-current="{{ 'page' if request.url.path == href else 'location' }}"{% endif %}>{{ label }}
+          {% if key in ("results", "notifications") %}
+            {% set count = results_count if key == "results" else notes_count %}
+            <span class="tab-count" data-unread="{{ key }}"{% if count is undefined %} hidden{% elif count %} data-has-unread{% endif %}><span data-count>{{ count | default('') }}</span><span class="visually-hidden"> unread</span></span>
+          {% endif %}
+        </a>
+      {% endfor %}
+    </nav>
+  </header>
+  <main class="workspace-main{% if active_tab == 'chat' %} workspace-chat{% else %} workspace-page{% endif %}">
+    {% block content %}{% endblock %}
+  </main>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

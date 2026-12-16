@@ -1,32 +1,7 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>To-dos · TobbyInbox</title>
-  <style>
-    body { font: 1rem system-ui; color: #172233; background: #f7f8fa; margin: 0; }
-    main { max-width: 56rem; margin: 2rem auto; padding: 0 1rem; }
-    nav { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
-    a { color: #154f83; }
-    [aria-current="page"] { font-weight: 700; text-decoration-thickness: 2px; }
-    article, .editor { background: white; border: 1px solid #d8dfe8; border-radius: .5rem; padding: 1rem; margin-top: 1rem; }
-    article h2 { margin: 0; font-size: 1.1rem; }
-    label { display: grid; gap: .3rem; margin-bottom: .75rem; }
-    input, textarea, button { font: inherit; padding: .4rem; }
-    textarea { min-height: 4rem; }
-    button { cursor: pointer; }
-    [role="alert"] { color: #9d2618; }
-    .note { white-space: pre-wrap; overflow-wrap: anywhere; }
-  </style>
-</head>
-<body><main>
-  <nav aria-label="TobbyInbox">
-    <a href="/">Chat</a>
-    <a href="/library/">Library</a>
-    <a href="/todos" aria-current="page">To-dos</a>
-    <a href="/schedule">Scheduled tasks</a>
-  </nav>
+{% extends "workspace.html" %}
+{% set active_tab = "todos" %}
+{% block title %}To-dos · TobbyInbox{% endblock %}
+{% block content %}
   {% if error %}<p role="alert">{{ error }}</p>{% endif %}
   {% if section == "list" %}
     <h1>Personal to-dos</h1>
@@ -74,5 +49,4 @@
       </form>
     </section>
   {% endif %}
-</main></body>
-</html>
+{% endblock %}

@@ -56,3 +56,7 @@ The app finds `tabbraid` on PATH. To use a custom installation, set `TOBBYINBOX_
 With TabBraid installed, choose **Browser sign-in** in the web UI. Enter the website URL, open the viewer, and sign in directly on the website inside the frame. Choose **Finish sign-in** to release the profile for chat. The next TabBraid launch can use the profile's saved cookies while the website accepts them. Finish any active chat turn before starting sign-in.
 
 For server hosting, set `TOBBYINBOX_APP_ORIGIN` and `TOBBYINBOX_VIEWER_ORIGIN` to distinct, same-site HTTPS origins. Route both hosts to the same TobbyInbox ASGI process. The reverse proxy must preserve the external host and scheme, support WebSocket upgrades and streaming HTTP, and omit viewer query strings from access logs. Keep TabBraid itself on the server's loopback interface. The embedded viewer supports WebSocket and TabBraid's HTTP polling fallback.
+
+## License
+
+TobbyInbox is available under the [MIT License](LICENSE).

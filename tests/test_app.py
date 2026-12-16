@@ -57,3 +57,25 @@ async def test_owner_can_open_inbox(client, monkeypatch):
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
     assert "<h1>TobbyInbox</h1>" in response.text
+
+
+@pytest.mark.anyio
+async def test_chat_assets_and_sessions_require_the_owner_cookie(client, monkeypatch):
+    monkeypatch.setenv("TOBBYINBOX_ACCESS_TOKEN", "test-token")
+
+    assert (await client.get("/chat/static/r2d2box.js")).status_code == 403
+    assert (await client.get("/chat/sessions/inbox")).status_code == 403
+
+    home = await client.get("/", auth=("tobbyinbox", "test-token"))
+    assert "/chat/static/r2d2box.js" in home.text
+    assert "HttpOnly" in home.headers["set-cookie"]
+    assert "SameSite=strict" in home.headers["set-cookie"]
+    assert (await client.get("/chat/static/r2d2box.js")).status_code == 200
+    sessions = await client.get("/chat/sessions/inbox")
+    assert sessions.status_code == 200
+    assert sessions.json()["sessions"] == []
+
+    cross_origin = await client.post(
+        "/chat/sessions/inbox", headers={"Origin": "http://other.example"}
+    )
+    assert cross_origin.status_code == 403

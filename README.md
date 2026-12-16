@@ -71,7 +71,9 @@ TobbyInbox allows one active handoff at a time. After you click **Done**, the as
 
 ## Reuse a browser script
 
-After opening the fixture inbox through TabBraid, ask the assistant to inspect the message links and save a script for reading them. The assistant can discover saved scripts with `scripts.list`, inspect a revision with `scripts.get`, save a new revision with `scripts.save`, and invoke a revision with `scripts.run`. It can open another TabBraid session and reuse the saved script against the same origin. A local test origin includes its port.
+When a web query repeats or you tell the assistant it will recur, it checks for a matching saved script. If the operation is new, it verifies the workflow and saves the reusable steps. In another chat, it can run the same script with fresh inputs against the same site origin. A local test origin includes its port.
+
+The assistant discovers saved scripts with `scripts.list`, inspects revisions with `scripts.get`, saves steps with `scripts.save`, and invokes them with `scripts.run`.
 
 The registry is stored as `scripts.sqlite3` under the app's state directory. A script records its service origin, read or write operation, description, input schema, expected output, and JavaScript function. The script receives inputs as JSON data. Each invocation resolves the current TabBraid document before running, and the browser returns the outcome and operation ID. Saved scripts should use the browser profile's signed-in state and keep credential values out of code and results.
 

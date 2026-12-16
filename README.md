@@ -71,7 +71,7 @@ TobbyInbox allows one active handoff at a time. After you click **Done**, the as
 
 ## Reuse a browser script
 
-When a web query repeats or you tell the assistant it will recur, it checks for a matching saved script. If the operation is new, it verifies the workflow and saves the reusable steps. In another chat, it can run the same script with fresh inputs against the same site origin. A local test origin includes its port.
+When a web query repeats or you tell the assistant it will recur, it checks for a matching saved script. For a new operation, the assistant can save the reusable steps after the first successful run when it already knows they will be needed again. Otherwise it looks for signs of repetition in the conversation. In another chat, it can run the same script with fresh inputs against the same site origin. A local test origin includes its port.
 
 The assistant discovers saved scripts with `scripts.list`, inspects revisions with `scripts.get`, saves steps with `scripts.save`, and invokes them with `scripts.run`.
 

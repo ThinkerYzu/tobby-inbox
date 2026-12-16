@@ -1,6 +1,7 @@
 """Register an agent-owned TabBraid viewer with the local TobbyInbox app."""
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 from pathlib import Path
 
@@ -15,38 +16,69 @@ class BrowserShare:
         self.viewer_url: str | None = None
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
-        self._url: str | None = None
+
+    def close(self) -> None:
+        if self._writer is not None:
+            self._writer.close()
+        self._reader = self._writer = None
 
     @property
-    def active(self) -> bool:
+    def registered(self) -> bool:
         if self._reader is not None and not self._reader.at_eof():
             return True
         self.close()
         return False
 
-    def close(self) -> None:
-        if self._writer is not None:
-            self._writer.close()
-        self._reader = self._writer = self._url = None
+    @staticmethod
+    async def _request(reader, writer, message: dict) -> dict:
+        async with asyncio.timeout(7):
+            writer.write(json.dumps(message, ensure_ascii=False).encode() + b"\n")
+            await writer.drain()
+            reply = json.loads(await reader.readline())
+        if "error" in reply:
+            raise ValueError(reply["error"])
+        return reply
+
+    async def _command(self, action: str, **fields) -> dict:
+        assert self._reader is not None and self._writer is not None
+        try:
+            return await self._request(self._reader, self._writer, {"action": action, **fields})
+        except (OSError, TimeoutError, json.JSONDecodeError, asyncio.CancelledError) as error:
+            self.close()
+            if isinstance(error, asyncio.CancelledError):
+                raise
+            raise ValueError("TobbyInbox lost the shared browser connection.") from error
+
+    @asynccontextmanager
+    async def agent_access(self):
+        reader = self._reader if self.registered else None
+        if reader is not None:
+            await self._command("agent_begin")
+        try:
+            yield
+        finally:
+            if reader is not None and self._reader is reader:
+                try:
+                    await self._command("agent_end")
+                except ValueError:
+                    self.close()
 
     async def start(self, runtime_id: str, instructions: str) -> str:
         if runtime_id != self.runtime_id or not self.viewer_url:
             raise ValueError("Open the page with runtime.open before sharing it.")
-        if self.active and self._url is not None:
-            return self._url
+        if self.registered:
+            return (await self._command("reopen", instructions=instructions))["url"]
 
         writer = None
         try:
             async with asyncio.timeout(7):
                 reader, writer = await asyncio.open_unix_connection(self.socket)
-                message = {"viewer_url": self.viewer_url, "instructions": instructions}
-                writer.write(json.dumps(message, ensure_ascii=False).encode() + b"\n")
-                await writer.drain()
-                reply = json.loads(await reader.readline())
-            if "error" in reply:
-                raise ValueError(reply["error"])
-            self._reader, self._writer, self._url = reader, writer, reply["url"]
-            return self._url
+            reply = await self._request(reader, writer, {
+                "viewer_url": self.viewer_url, "instructions": instructions,
+            })
+            url = reply["url"]
+            self._reader, self._writer = reader, writer
+            return url
         except (OSError, TimeoutError, json.JSONDecodeError, KeyError) as error:
             raise ValueError("TobbyInbox could not open the shared viewer.") from error
         finally:
@@ -58,9 +90,12 @@ class BrowserShare:
         if reply.is_error or data is None:
             return reply
         if name == "runtime.open":
+            if self.runtime_id != data.get("runtime_id"):
+                self.close()
             self.runtime_id = data.get("runtime_id")
             self.viewer_url = data.get("viewer_url")
         elif name == "runtime.close":
+            self.close()
             self.runtime_id = self.viewer_url = None
         elif name != "operation.status":
             return reply

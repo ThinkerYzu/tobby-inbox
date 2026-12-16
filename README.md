@@ -65,7 +65,7 @@ For server hosting, set `TOBBYINBOX_APP_ORIGIN` and `TOBBYINBOX_VIEWER_ORIGIN` t
 
 ## Work on a page with the assistant
 
-Ask the assistant to share its current page when you need to do a step yourself. Open the chat link or select **Browser** to interact with the live TabBraid page in TobbyInbox. Click **Done** to close your view and give the assistant control again. The same live page stays open with your input intact. Return to **Chat** and tell the assistant to continue. The link expires after you click **Done**, the browser disconnects, or 15 minutes pass.
+Ask the assistant to share its current page when you need to do a step yourself. Open the chat link or select **Browser** to interact with the live TabBraid page in TobbyInbox. Click **Done** to close your view and give the assistant control again. Return to **Chat** and tell the assistant to continue from the live page. To revisit it, follow the same link and choose **Reopen browser**, or use **Reopen shared browser** on the Browser tab. You can take control again while the page is available and the assistant is between browser actions. Each handoff lasts up to 15 minutes. The link expires when the shared runtime closes or disconnects.
 
 ## Reuse a browser script
 

@@ -68,11 +68,15 @@ class ViewerSession:
         return {"Origin": self.upstream, "X-Viewer-Token": self.upstream_token}
 
 
-@dataclass(frozen=True)
+@dataclass
 class SharedViewer:
     id: str
     instructions: str
-    session: ViewerSession
+    upstream: str
+    upstream_token: str
+    session: ViewerSession | None = None
+    agent_busy: bool = False
+    timeout: asyncio.TimerHandle | None = None
 
     @property
     def url(self) -> str:
@@ -88,6 +92,8 @@ class ViewerManager:
         self._session: ViewerSession | None = None
         self._monitor: asyncio.Task[None] | None = None
         self.shared: SharedViewer | None = None
+        self.shares: dict[str, SharedViewer] = {}
+        self._connections: set[asyncio.StreamWriter] = set()
         self.share_socket: Path | None = None
 
     @property
@@ -118,25 +124,21 @@ class ViewerManager:
                     self.share_socket = None
                     if self.shared:
                         self.finish_share(self.shared)
+                    for writer in tuple(self._connections):
+                        writer.close()
 
     async def _accept_share(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         share = None
+        self._connections.add(writer)
         try:
             try:
                 async with asyncio.timeout(5):
                     request = json.loads(await reader.readline())
-                instructions = request["instructions"]
-                if not isinstance(instructions, str) or not 1 <= len(instructions) <= 1000:
-                    raise ValueError
+                instructions = share_instructions(request)
                 upstream, token = viewer_endpoint(request["viewer_url"])
-                async with self._lock:
-                    if self.reserved:
-                        raise ProfileBusy("A browser viewer is already open.")
-                    share = SharedViewer(
-                        secrets.token_urlsafe(24), instructions,
-                        ViewerSession(None, upstream, token, secrets.token_urlsafe(32)),
-                    )
-                    self.shared = share
+                share = SharedViewer(secrets.token_urlsafe(24), instructions, upstream, token)
+                self.reopen_share(share)
+                self.shares[share.id] = share
                 reply = {"url": share.url}
             except ProfileBusy as error:
                 reply = {"error": str(error)}
@@ -144,25 +146,66 @@ class ViewerManager:
                 reply = {"error": "The live browser viewer could not be shared."}
             writer.write(json.dumps(reply).encode() + b"\n")
             await writer.drain()
-            if share:
-                tasks = [asyncio.create_task(reader.read(1)), asyncio.create_task(share.session.closed.wait())]
+            if "error" in reply:
+                return
+
+            while line := await reader.readline():
                 try:
-                    await asyncio.wait(tasks, timeout=15 * 60, return_when=asyncio.FIRST_COMPLETED)
-                finally:
-                    for task in tasks:
-                        task.cancel()
-                    await asyncio.gather(*tasks, return_exceptions=True)
-        except OSError:
+                    response = self._share_command(share, json.loads(line))
+                except ProfileBusy as error:
+                    response = {"error": str(error)}
+                except (KeyError, TypeError, ValueError):
+                    response = {"error": "Invalid shared browser request."}
+                writer.write(json.dumps(response).encode() + b"\n")
+                await writer.drain()
+        except (OSError, ValueError):
             pass
         finally:
             if share:
                 self.finish_share(share)
+                self.shares.pop(share.id, None)
+            self._connections.discard(writer)
             writer.close()
 
+    def _share_command(self, share: SharedViewer, request: dict) -> dict:
+        action = request["action"]
+        if action == "agent_begin":
+            if share.session:
+                raise ProfileBusy("The user has the shared browser until they click Done.")
+            share.agent_busy = True
+        elif action == "agent_end":
+            share.agent_busy = False
+        elif action == "reopen":
+            instructions = share_instructions(request)
+            self.reopen_share(share)
+            share.instructions = instructions
+            return {"url": share.url}
+        else:
+            raise ValueError("Unknown shared browser request.")
+        return {}
+
+    def reopen_share(self, share: SharedViewer) -> None:
+        if self.shared is share:
+            return
+        if share.agent_busy:
+            raise ProfileBusy("The assistant is using this page. Try again when its browser action finishes.")
+        if self.reserved:
+            raise ProfileBusy("Another browser viewer is already open.")
+        share.session = ViewerSession(
+            None, share.upstream, share.upstream_token, secrets.token_urlsafe(32),
+        )
+        self.shared = share
+        share.timeout = asyncio.get_running_loop().call_later(15 * 60, self.finish_share, share)
+
     def finish_share(self, share: SharedViewer) -> None:
+        if share.timeout:
+            share.timeout.cancel()
+            share.timeout = None
+        if share.session:
+            share.session.closed.set()
+            share.session = None
         if self.shared is share:
             self.shared = None
-        share.session.closed.set()
 
     async def start(
         self, url: str, release_chat: Callable[[], Awaitable[None]]
@@ -206,6 +249,13 @@ class ViewerManager:
             if self._monitor:
                 await self._monitor
             self._session = self._monitor = None
+
+
+def share_instructions(request: dict) -> str:
+    instructions = request["instructions"]
+    if not isinstance(instructions, str) or not 1 <= len(instructions) <= 1000:
+        raise ValueError("Invalid shared browser instructions.")
+    return instructions
 
 
 def viewer_endpoint(value: str) -> tuple[str, str]:

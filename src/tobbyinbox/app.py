@@ -181,7 +181,10 @@ async def browser(request: Request) -> HTMLResponse:
         return shared_viewer_page(request, origins, share)
     session = viewer.current
     return templates.TemplateResponse(
-        request, "browser.html", {"target": viewer_url(origins, session) if session else None},
+        request, "browser.html", {
+            "target": viewer_url(origins, session) if session else None,
+            "previous_share": next(reversed(viewer.shares.values()), None),
+        },
         headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},
     )
 
@@ -219,13 +222,8 @@ def viewer_url(origins: ViewerOrigins, session: ViewerSession) -> str:
 @web_app.get("/browser/shared/{share_id}", dependencies=[Depends(require_owner)])
 async def browse_shared(request: Request, share_id: str) -> HTMLResponse:
     origins = browser_origins(request)
-    share = viewer.shared
-    if share_id == "done":
-        return templates.TemplateResponse(
-            request, "browser_shared.html", {"message": "Done. Return to the conversation and tell the assistant to continue."},
-            headers={"Cache-Control": "no-store"},
-        )
-    if share is None or share.id != share_id:
+    share = viewer.shares.get(share_id)
+    if share is None:
         return templates.TemplateResponse(
             request, "browser_shared.html", {"message": "This shared browser link has expired."},
             status_code=410, headers={"Cache-Control": "no-store"},
@@ -233,21 +231,43 @@ async def browse_shared(request: Request, share_id: str) -> HTMLResponse:
     return shared_viewer_page(request, origins, share)
 
 
-def shared_viewer_page(request: Request, origins: ViewerOrigins, share: SharedViewer) -> HTMLResponse:
+def shared_viewer_page(
+    request: Request, origins: ViewerOrigins, share: SharedViewer, *, error: str | None = None,
+) -> HTMLResponse:
+    session = share.session
     return templates.TemplateResponse(
-        request, "browser_shared.html", {"share": share, "target": viewer_url(origins, share.session)},
+        request, "browser_shared.html",
+        {
+            "share": share, "target": viewer_url(origins, session) if session else None,
+            "lease": session.relay_token if session else None, "error": error,
+        },
+        status_code=409 if error else 200,
         headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},
     )
 
 
-@web_app.post("/browser/shared/{share_id}/done", dependencies=[Depends(require_owner)])
-async def finish_shared(request: Request, share_id: str) -> RedirectResponse:
-    browser_origins(request, require_origin=True)
-    share = viewer.shared
-    if share is None or share.id != share_id:
+@web_app.post("/browser/shared/{share_id}/reopen", dependencies=[Depends(require_owner)])
+async def reopen_shared(request: Request, share_id: str):
+    origins = browser_origins(request, require_origin=True)
+    share = viewer.shares.get(share_id)
+    if share is None:
         raise HTTPException(status_code=410, detail="This shared browser link has expired.")
-    viewer.finish_share(share)
-    return RedirectResponse("/browser/shared/done", status_code=303)
+    try:
+        viewer.reopen_share(share)
+    except ProfileBusy as error:
+        return shared_viewer_page(request, origins, share, error=str(error))
+    return RedirectResponse(share.url, status_code=303)
+
+
+@web_app.post("/browser/shared/{share_id}/done", dependencies=[Depends(require_owner)])
+async def finish_shared(request: Request, share_id: str, lease: Annotated[str, Form()]) -> RedirectResponse:
+    browser_origins(request, require_origin=True)
+    share = viewer.shares.get(share_id)
+    if share is None:
+        raise HTTPException(status_code=410, detail="This shared browser link has expired.")
+    if share.session and secrets.compare_digest(lease.encode(), share.session.relay_token.encode()):
+        viewer.finish_share(share)
+    return RedirectResponse(share.url, status_code=303)
 
 
 app = ViewerGateway(web_app, viewer)

@@ -122,7 +122,7 @@ async def test_no_chat_can_use_profile_reserved_for_sign_in(upstream):
 
 
 @pytest.mark.anyio
-async def test_shared_link_requires_owner_and_done_revokes_viewer(origins, upstream, monkeypatch):
+async def test_done_releases_viewer_and_link_reopens_live_runtime(origins, upstream, monkeypatch):
     _, base_url = upstream
     monkeypatch.setattr(viewer, "_session", None)
     async with viewer.accept_shares():
@@ -149,14 +149,41 @@ async def test_shared_link_requires_owner_and_done_revokes_viewer(origins, upstr
                 assert '<a href="/browser" aria-current="page">Browser' in browser_tab.text
                 assert f'action="{link}/done"' in browser_tab.text
                 assert 'title="TabBraid browser"' in browser_tab.text
-                assert (await client.post(link + "/done", headers={"Origin": VIEWER_ORIGIN})).status_code == 403
+                lease = viewer.shared.session.relay_token
+                assert (await client.post(
+                    link + "/done", data={"lease": lease}, headers={"Origin": VIEWER_ORIGIN},
+                )).status_code == 403
                 with pytest.raises(SubmitRejected, match="shared browser step"):
                     await chat_prompt("inbox", "main", "Continue.", None)
-                relay_token = viewer.shared.session.relay_token
-                assert (await client.post(link + "/done", headers={"Origin": APP_ORIGIN})).status_code == 303
+
+                async def command(action):
+                    writer.write(json.dumps({"action": action}).encode() + b"\n")
+                    await writer.drain()
+                    return json.loads(await asyncio.wait_for(reader.readline(), 2))
+
+                assert "click Done" in (await command("agent_begin"))["error"]
+                done = await client.post(link + "/done", data={"lease": lease}, headers={"Origin": APP_ORIGIN})
+                assert done.status_code == 303 and done.headers["Location"] == link
+                assert (await client.get(f"{VIEWER_ORIGIN}/?token={lease}")).status_code == 404
+                assert "Reopen browser" in (await client.get(link)).text
+                assert "Reopen shared browser" in (await client.get("/browser")).text
+
+                assert await command("agent_begin") == {}
+                busy = await client.post(link + "/reopen", headers={"Origin": APP_ORIGIN})
+                assert busy.status_code == 409 and "assistant is using this page" in busy.text
+                assert await command("agent_end") == {}
+                assert (await client.post(link + "/reopen", headers={"Origin": VIEWER_ORIGIN})).status_code == 403
+                assert (await client.post(link + "/reopen", headers={"Origin": APP_ORIGIN})).status_code == 303
+                assert viewer.shared.session.relay_token != lease
+                assert (await client.get(f"{VIEWER_ORIGIN}/?token={lease}")).status_code == 403
+                assert (await client.get(f"{VIEWER_ORIGIN}/?token={viewer.shared.session.relay_token}")).status_code == 200
+
+                assert (await client.post(link + "/done", data={"lease": lease}, headers={"Origin": APP_ORIGIN})).status_code == 303
+                assert viewer.shared is not None
+                writer.close()
+                await writer.wait_closed()
                 assert await asyncio.wait_for(reader.read(), 2) == b""
                 assert (await client.get(link)).status_code == 410
-                assert (await client.get(f"{VIEWER_ORIGIN}/?token={relay_token}")).status_code == 404
         finally:
             writer.close()
             await writer.wait_closed()

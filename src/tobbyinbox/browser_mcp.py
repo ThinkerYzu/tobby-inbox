@@ -213,15 +213,19 @@ async def serve(
                 args = dict(params.arguments or {})
                 if share and (name not in tools or name in (SHARE_TOOL.name, "scripts.run")):
                     async with share.lock:
-                        if share.active and name != SHARE_TOOL.name:
-                            return result({"error": "The user has the shared browser until they click Done."}, error=True)
-                        if name == SHARE_TOOL.name and not share.active:
+                        if name == SHARE_TOOL.name:
                             runtime_id = args.get("runtime_id")
-                            if isinstance(runtime_id, str) and runtime_id == share.runtime_id:
+                            if not share.registered and isinstance(runtime_id, str) and runtime_id == share.runtime_id:
                                 current = await browser.call_tool("page.info", {"runtime_id": runtime_id})
                                 if current.is_error:
+                                    share.close()
                                     return result({"error": "That browser page has closed. Open it before sharing."}, error=True)
-                        return await dispatch_tool(name, args)
+                            return await dispatch_tool(name, args)
+                        try:
+                            async with share.agent_access():
+                                return await dispatch_tool(name, args)
+                        except ValueError as error:
+                            return result({"error": str(error)}, error=True)
                 return await dispatch_tool(name, args)
 
             async def dispatch_tool(name, args):

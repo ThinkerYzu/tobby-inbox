@@ -9,6 +9,11 @@
     </form>
     <iframe class="browser-viewer" src="{{ target }}" title="TabBraid browser"></iframe>
   {% else %}
+    {% if previous_share %}
+      <form class="toolbar" method="post" action="{{ previous_share.url }}/reopen">
+        <button>Reopen shared browser</button>
+      </form>
+    {% endif %}
     <form class="toolbar" method="post" action="/browser/start">
       <label for="website">Website</label>
       <input id="website" name="url" type="url" value="https://mail.google.com/" required>

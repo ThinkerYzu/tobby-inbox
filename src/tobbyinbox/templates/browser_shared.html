@@ -3,12 +3,20 @@
 {% block title %}Shared browser · TobbyInbox{% endblock %}
 {% block content %}
   <h1>Shared browser</h1>
-  {% if share %}
+  {% if target %}
     <p class="note">{{ share.instructions }}</p>
     <form class="toolbar" method="post" action="{{ share.url }}/done">
+      <input type="hidden" name="lease" value="{{ lease }}">
       <button>Done</button>
     </form>
     <iframe class="browser-viewer" src="{{ target }}" title="TabBraid browser"></iframe>
+  {% elif share %}
+    <p>The assistant has control. Return to Chat to continue, or reopen the page.</p>
+    {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+    <form class="toolbar" method="post" action="{{ share.url }}/reopen">
+      <button>Reopen browser</button>
+      <a href="/">Open Chat</a>
+    </form>
   {% else %}
     <p>{{ message }}</p>
     <a href="/">Open Chat</a>

@@ -1,8 +1,10 @@
 """Manage TobbyInbox jobs through a dedicated ai-crontab store."""
 
-from contextlib import closing
+import asyncio
+from contextlib import asynccontextmanager, closing, suppress
 from dataclasses import asdict, dataclass
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -18,6 +20,9 @@ from tobbyinbox.browser import state_path, tabbraid_command
 from tobbyinbox.scripts import ScriptRegistry, service_origin, validate_script_arguments
 
 BROWSER_JOB_PREFIX = "tobbyinbox:browser:v1\n"
+SCHEDULER_MODES = ("bundled", "external")
+TICK_INTERVAL = 10 * 60
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -56,6 +61,42 @@ def scheduler_config(state: Path | None = None) -> config.Config:
         finally:
             Path(temporary.name).unlink()
     return config.load(root)
+
+
+def tick_once(root: Path) -> None:
+    subprocess.run(
+        [sys.executable, "-m", "ai_crontab", "--root", str(root), "tick"],
+        stdout=subprocess.DEVNULL, check=True, timeout=30,
+    )
+
+
+async def tick_periodically(root: Path) -> None:
+    loop = asyncio.get_running_loop()
+    while True:
+        started = loop.time()
+        try:
+            await asyncio.to_thread(tick_once, root)
+        except (OSError, subprocess.SubprocessError):
+            logger.exception("ai-crontab tick failed")
+        await asyncio.sleep(max(0, started + TICK_INTERVAL - loop.time()))
+
+
+@asynccontextmanager
+async def scheduler_lifespan():
+    mode = os.environ.get("TOBBYINBOX_SCHEDULER", "bundled")
+    if mode not in SCHEDULER_MODES:
+        raise ValueError("Set TOBBYINBOX_SCHEDULER to bundled or external.")
+    root = scheduler_config().root
+    if mode == "external":
+        yield
+        return
+    ticker = asyncio.create_task(tick_periodically(root))
+    try:
+        yield
+    finally:
+        ticker.cancel()
+        with suppress(asyncio.CancelledError):
+            await ticker
 
 
 def task_prompt(

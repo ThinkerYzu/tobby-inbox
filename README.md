@@ -69,13 +69,15 @@ Run the tests with the browser extra installed and the environment activated to 
 
 Open **Tasks** to create or edit a schedule, pause or resume a task, run it immediately, or delete it. Enter a Claude Code prompt, or select a saved browser script with a target URL and JSON arguments. For browser tasks, the saved revision is pinned when you save the task. The assistant can also create scheduled tasks using its task tools.
 
-TobbyInbox stores its ai-crontab instance under `.tobbyinbox/scheduler/` by default. With the same Python environment used to start the app, run a scheduler tick:
+By default, the TobbyInbox server runs a scheduler tick at startup and every 10 minutes while the server is running. This uses the ai-crontab bundled with TobbyInbox. You can select this explicitly with `python -m tobbyinbox --scheduler bundled`.
 
-```sh
-python -m ai_crontab --root .tobbyinbox/scheduler tick
+To drive ticks with a separately installed ai-crontab, start TobbyInbox with `python -m tobbyinbox --scheduler external`. For an ASGI launcher, set `TOBBYINBOX_SCHEDULER=bundled` or `TOBBYINBOX_SCHEDULER=external` in the server environment. To tick from system cron every 10 minutes, add an entry like this with absolute paths for your installation:
+
+```cron
+*/10 * * * * /path/to/bin/ai-crontab --root /path/to/tobbyinbox-state/scheduler tick
 ```
 
-For unattended schedules, run that command periodically from cron using the installed environment and the same scheduler state directory. If you configure `TOBBYINBOX_STATE_DIR`, use that directory's `scheduler` subdirectory instead. **Run now** starts work immediately. The scheduler runs independently of the web server.
+Both modes use TobbyInbox's scheduler directory, `.tobbyinbox/scheduler/` by default or the `scheduler/` subdirectory of `TOBBYINBOX_STATE_DIR`. Start the server once to create its scheduler configuration. Use the same server account and a compatible ai-crontab installation for external ticks. A task becomes eligible at its scheduled time and starts on a subsequent tick. **Run now** starts work immediately in either mode. External ticks can also start tasks while the web server is stopped.
 
 Scheduled browser jobs use the profile associated with the task and run the pinned script through TabBraid. A job records a busy result if the profile is in use by sign-in or chat. In **Results**, open a finished run to see its outcome and mark it seen. **Notifications** has its own count. Select **Notify when it finishes** for a browser job whose success should also create a notification.
 

@@ -1,3 +1,4 @@
+import asyncio
 from datetime import timedelta
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -13,7 +14,7 @@ from mcp import Client, StdioServerParameters
 import pytest
 
 from tobbyinbox import scheduling as jobs
-from tobbyinbox.app import app
+from tobbyinbox.app import app, web_app
 from tobbyinbox.browser import profile_path
 from tobbyinbox.browser_mcp import scheduled_tool
 from tobbyinbox.scripts import ScriptRegistry
@@ -24,6 +25,33 @@ APP_ORIGIN = "http://testserver"
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", [None, "external"])
+async def test_server_scheduler_mode(tmp_path, monkeypatch, mode):
+    monkeypatch.setenv("TOBBYINBOX_STATE_DIR", str(tmp_path))
+    if mode is None:
+        monkeypatch.delenv("TOBBYINBOX_SCHEDULER", raising=False)
+    else:
+        monkeypatch.setenv("TOBBYINBOX_SCHEDULER", mode)
+    assert jobs.TICK_INTERVAL == 600
+    monkeypatch.setattr(jobs, "TICK_INTERVAL", 0.02)
+    calls = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(jobs, "tick_once", lambda root: loop.call_soon_threadsafe(calls.put_nowait, root))
+
+    root = tmp_path / "scheduler"
+    async with web_app.router.lifespan_context(web_app):
+        assert (root / "config.toml").is_file()
+        if mode == "external":
+            with anyio.move_on_after(0.06):
+                await calls.get()
+                pytest.fail("external mode started a tick")
+        else:
+            with anyio.fail_after(2):
+                assert await calls.get() == root
+                assert await calls.get() == root
 
 
 @pytest.fixture

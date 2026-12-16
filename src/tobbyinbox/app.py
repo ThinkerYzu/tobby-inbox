@@ -19,6 +19,7 @@ from starlette.websockets import WebSocket
 from tobbyinbox.browser import agent_config, state_path
 from tobbyinbox.library_web import library_router
 from tobbyinbox.schedule_web import schedule_router
+from tobbyinbox.scheduling import scheduler_lifespan
 from tobbyinbox.todos_web import todos_router
 from tobbyinbox.viewer import ProfileBusy, ViewerGateway, ViewerManager, ViewerOrigins
 
@@ -48,7 +49,7 @@ chat = R2D2Box(
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
-    async with chat.lifespan(application):
+    async with chat.lifespan(application), scheduler_lifespan():
         try:
             yield
         finally:

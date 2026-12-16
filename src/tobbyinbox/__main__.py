@@ -7,17 +7,25 @@ import socket
 
 import uvicorn
 
+from tobbyinbox.scheduling import SCHEDULER_MODES
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--viewer-port", type=int, default=8081)
+    parser.add_argument(
+        "--scheduler", choices=SCHEDULER_MODES,
+        help="Tick automatically with bundled ai-crontab or let an external scheduler tick.",
+    )
     args = parser.parse_args()
     if args.port == args.viewer_port or not all(0 < port < 65536 for port in (args.port, args.viewer_port)):
         parser.error("Choose two distinct nonzero ports.")
 
     os.environ["TOBBYINBOX_APP_ORIGIN"] = f"http://127.0.0.1:{args.port}"
     os.environ["TOBBYINBOX_VIEWER_ORIGIN"] = f"http://127.0.0.1:{args.viewer_port}"
+    if args.scheduler is not None:
+        os.environ["TOBBYINBOX_SCHEDULER"] = args.scheduler
     config = uvicorn.Config(
         "tobbyinbox.app:app", host="127.0.0.1", port=args.port,
         ws="websockets-sansio", access_log=False, log_level="warning",

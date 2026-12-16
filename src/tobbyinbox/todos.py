@@ -1,5 +1,7 @@
 """Shared personal to-dos for the web UI and the assistant."""
 
+from __future__ import annotations
+
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime

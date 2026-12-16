@@ -1,5 +1,7 @@
 """The directory-backed Personal Information library."""
 
+from __future__ import annotations
+
 from contextlib import contextmanager
 from dataclasses import dataclass
 import fcntl

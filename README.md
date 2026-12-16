@@ -8,14 +8,25 @@ TobbyInbox is an early prototype for local, single-user testing. The current ver
 
 ## Run locally
 
-Use Python 3.11 or later and Git. From the repository root, create an environment, install the app, and run its tests:
+On a fresh Ubuntu 24.04 LTS or 26.04 LTS installation, install Git and Python's virtual environment support:
 
 ```sh
+sudo apt update
+sudo apt install ca-certificates git python3 python3-venv
+```
+
+On other systems, use Python 3.11 or later with `venv` and Git. Clone the public repository, then install and test as your regular user:
+
+```sh
+git clone https://github.com/ThinkerYzu/tobby-inbox.git
+cd tobby-inbox
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -e '.[test]'
 python -m pytest
 ```
+
+These steps install the web app and its bundled scheduler. The [browser setup](#install-browser-and-chat-support) enables the browser integration tests and the assistant workflow.
 
 Set a local access token and run the web app:
 
@@ -43,13 +54,36 @@ Open [the fixture inbox](http://127.0.0.1:8090/). It serves a message list with 
 
 ## Try the follow-up workflow
 
-Install Claude Code 2.1.316 or later and sign in to it. On a host supported by the TabBraid wheel, install the browser extra in the same environment as TobbyInbox:
+### Install browser and chat support
+
+On 64-bit Intel or AMD Ubuntu 24.04 LTS or 26.04 LTS, install Fontconfig and a font package for the TabBraid wheel. Install `curl` if you plan to use the Claude Code installer below:
 
 ```sh
-python -m pip install -e '.[test,browser]'
+sudo apt install fontconfig fonts-dejavu-core curl
 ```
 
-The tested combination was r2d2box 0.3.0, agent-proxy 0.3.1, Claude Code 2.1.348, and TabBraid 0.1.3. For TabBraid platform and build requirements, see the [upstream project](https://github.com/ThinkerYzu/tabbraid).
+The published TabBraid wheel on Linux requires x86-64 and glibc 2.39 or later. See the [TabBraid host requirements](https://github.com/ThinkerYzu/tabbraid/blob/master/docs/build.md#build-a-viewer-wheel-for-uvx) for other platforms and build options.
+
+From the TobbyInbox checkout, activate the same virtual environment, install the browser extra, and run the tests again to include the TabBraid integration checks:
+
+```sh
+. .venv/bin/activate
+python -m pip install -e '.[test,browser]'
+python -m pytest
+```
+
+For chat, install Claude Code 2.1.316 or later. On Ubuntu, the [Claude Code native installer](https://code.claude.com/docs/en/setup#install-claude-code) installs it in your home directory:
+
+```sh
+curl -fsSL https://claude.ai/install.sh | bash -s stable
+export PATH="$HOME/.local/bin:$PATH"
+claude --version
+claude
+```
+
+Finish signing in as the user who runs TobbyInbox. Keep `~/.local/bin` on `PATH` in any new shell you use to launch the app.
+
+### Run the fixture workflow
 
 Start the app and the fixture servers as above. In the app's chat, submit:
 

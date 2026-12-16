@@ -113,8 +113,8 @@ APPLICATION_TOOLS = {**SCRIPT_TOOLS, **TASK_TOOLS, **TODO_TOOLS, **LIBRARY_TOOLS
 
 SHARE_TOOL = tool(
     "browser.share",
-    "Share your live TabBraid page with the user. Return the resulting URL as a chat link and ask "
-    "the user to click Done in that tab and tell you when to continue.",
+    "Share your live TabBraid page with the user. Return the URL as a chat link to TobbyInbox's "
+    "Browser tab. Ask the user to click Done and tell you when to continue.",
     {"runtime_id": STRING, "instructions": {**STRING, "maxLength": 1000}},
     ("runtime_id", "instructions"),
 )

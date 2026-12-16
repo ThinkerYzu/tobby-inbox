@@ -61,7 +61,7 @@ For server hosting, set `TOBBYINBOX_APP_ORIGIN` and `TOBBYINBOX_VIEWER_ORIGIN` t
 
 ## Work on a page with the assistant
 
-Ask the assistant to share its current page when you need to do a step yourself. Open the chat link to interact with the live TabBraid page in a new tab. Click **Done**, return to the original chat, and tell the assistant to continue. The page stays in its current state. The link expires when you click **Done**, the browser disconnects, or 15 minutes pass.
+Ask the assistant to share its current page when you need to do a step yourself. Open the chat link or select **Browser** to interact with the live TabBraid page in TobbyInbox. Click **Done**, return to **Chat**, and tell the assistant to continue. The page stays in its current state. The link expires when you click **Done**, the browser disconnects, or 15 minutes pass.
 
 ## Reuse a browser script
 

@@ -32,8 +32,8 @@ def agent_config(topic: str, session: str, *, viewer_socket: Path | None = None)
     sharing_args = ["--viewer-socket", str(viewer_socket)] if viewer_socket else []
     sharing_prompt = (
         " When the user needs to act on your live page, call browser.share with their instructions. "
-        "Send the returned URL as a Markdown link, then end your turn and ask them to click Done "
-        "in the viewer and tell you when to continue."
+        "Send the returned URL as a Markdown link that opens TobbyInbox's Browser tab. "
+        "End your turn and ask them to click Done and tell you when to continue."
         if viewer_socket else ""
     )
     return AgentConfig(

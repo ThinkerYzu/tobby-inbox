@@ -133,6 +133,11 @@ async def test_shared_link_requires_owner_and_done_revokes_viewer(origins, upstr
                 assert page.status_code == 200
                 assert "Fill in the &lt;sample&gt; field." in page.text
                 assert "token=upstream" not in page.text
+                browser_tab = await client.get("/browser")
+                assert browser_tab.status_code == 200
+                assert '<a href="/browser" aria-current="page">Browser' in browser_tab.text
+                assert f'action="{link}/done"' in browser_tab.text
+                assert 'title="TabBraid browser"' in browser_tab.text
                 assert (await client.post(link + "/done", headers={"Origin": VIEWER_ORIGIN})).status_code == 403
                 with pytest.raises(SubmitRejected, match="shared browser step"):
                     await chat_prompt("inbox", "main", "Continue.", None)

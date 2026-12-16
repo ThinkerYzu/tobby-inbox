@@ -24,7 +24,9 @@ from tobbyinbox.library_web import library_router
 from tobbyinbox.schedule_web import schedule_router
 from tobbyinbox.scheduling import scheduler_lifespan
 from tobbyinbox.todos_web import todos_router
-from tobbyinbox.viewer import ProfileBusy, ViewerGateway, ViewerManager, ViewerOrigins, ViewerSession
+from tobbyinbox.viewer import (
+    ProfileBusy, SharedViewer, ViewerGateway, ViewerManager, ViewerOrigins, ViewerSession,
+)
 from tobbyinbox.web_ui import UI_ROOT, templates
 
 auth = HTTPBasic(realm="TobbyInbox", auto_error=False)
@@ -175,10 +177,11 @@ async def release_chat_profile() -> None:
 async def browser(request: Request) -> HTMLResponse:
     origins = browser_origins(request)
     share = viewer.shared
+    if share:
+        return shared_viewer_page(request, origins, share)
     session = viewer.current
-    target = viewer_url(origins, session) if session and not share else None
     return templates.TemplateResponse(
-        request, "browser.html", {"target": target, "share": share},
+        request, "browser.html", {"target": viewer_url(origins, session) if session else None},
         headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},
     )
 
@@ -227,6 +230,10 @@ async def browse_shared(request: Request, share_id: str) -> HTMLResponse:
             request, "browser_shared.html", {"message": "This shared browser link has expired."},
             status_code=410, headers={"Cache-Control": "no-store"},
         )
+    return shared_viewer_page(request, origins, share)
+
+
+def shared_viewer_page(request: Request, origins: ViewerOrigins, share: SharedViewer) -> HTMLResponse:
     return templates.TemplateResponse(
         request, "browser_shared.html", {"share": share, "target": viewer_url(origins, share.session)},
         headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},

@@ -8,16 +8,33 @@ TobbyInbox is an early prototype for local, single-user testing. The current ver
 
 ## Run locally
 
-Chat and scheduled prompts require **Claude Code 2.1.316 or later**. If you use Codex, install Claude Code as well to use those features. After the base install, follow [Install TabBraid and Claude Code](#install-browser-and-chat-support).
+For chat or scheduled prompts, [sign in to Claude Code](#sign-in-to-claude-code) before installing TobbyInbox.
 
-On a fresh Ubuntu 24.04 LTS or 26.04 LTS installation, install Git and Python's virtual environment support:
+On a fresh Ubuntu 24.04 LTS or 26.04 LTS installation, install Git, Python's virtual environment support, and `curl` for the Claude Code installer:
 
 ```sh
 sudo apt update
-sudo apt install ca-certificates git python3 python3-venv
+sudo apt install ca-certificates curl git python3 python3-venv
 ```
 
-On other systems, use Python 3.11 or later with `venv` and Git. Clone the public repository, then install and test as your regular user:
+On other systems, use Python 3.11 or later with `venv` and Git.
+
+### Sign in to Claude Code
+
+TobbyInbox uses **Claude Code 2.1.316 or later** for chat and scheduled prompts. If you use Codex, sign in to Claude Code for these features. On Ubuntu, use the [Claude Code native installer](https://code.claude.com/docs/en/setup#install-claude-code):
+
+```sh
+curl -fsSL https://claude.ai/install.sh | bash -s stable
+export PATH="$HOME/.local/bin:$PATH"
+claude --version
+claude
+```
+
+If Claude Code is already installed, run `claude --version` and `claude`. Finish signing in as the user who will run TobbyInbox, then return to the shell. Keep `claude` on `PATH` in the shell that starts TobbyInbox.
+
+### Install TobbyInbox
+
+Clone the public repository, then install and test as your regular user:
 
 ```sh
 git clone https://github.com/ThinkerYzu/tobby-inbox.git
@@ -28,7 +45,7 @@ python -m pip install -e '.[test]'
 python -m pytest
 ```
 
-These steps install the web app and its bundled scheduler.
+These steps install the web app and its bundled scheduler. For browser support, follow [Install TabBraid](#install-browser-and-chat-support).
 
 Set a local access token and run the web app:
 
@@ -58,12 +75,12 @@ Open [the fixture inbox](http://127.0.0.1:8090/). It serves a message list with 
 
 <a id="install-browser-and-chat-support"></a>
 
-### Install TabBraid and Claude Code
+### Install TabBraid
 
-On 64-bit Intel or AMD Ubuntu 24.04 LTS or 26.04 LTS, install Fontconfig and a font package for the TabBraid wheel. Install `curl` if you plan to use the Claude Code installer below:
+On 64-bit Intel or AMD Ubuntu 24.04 LTS or 26.04 LTS, install Fontconfig and a font package for the TabBraid wheel:
 
 ```sh
-sudo apt install fontconfig fonts-dejavu-core curl
+sudo apt install fontconfig fonts-dejavu-core
 ```
 
 The published TabBraid wheel on Linux requires x86-64 and glibc 2.39 or later. See the [TabBraid host requirements](https://github.com/ThinkerYzu/tabbraid/blob/master/docs/build.md#build-a-viewer-wheel-for-uvx) for other platforms and build options.
@@ -75,17 +92,6 @@ From the TobbyInbox checkout, activate the same virtual environment, install the
 python -m pip install -e '.[test,browser]'
 python -m pytest
 ```
-
-On Ubuntu, the [Claude Code native installer](https://code.claude.com/docs/en/setup#install-claude-code) installs it in your home directory:
-
-```sh
-curl -fsSL https://claude.ai/install.sh | bash -s stable
-export PATH="$HOME/.local/bin:$PATH"
-claude --version
-claude
-```
-
-Finish signing in as the user who runs TobbyInbox. Keep `~/.local/bin` on `PATH` in any new shell you use to launch the app.
 
 ### Run the fixture workflow
 

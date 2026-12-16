@@ -1,0 +1,164 @@
+name: Build, test, and release
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Build and check distributions
+        run: |
+          python -m pip install build twine
+          python -m build
+          python -m twine check --strict dist/*
+      - name: Validate PyPI release metadata
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          python - <<'PY'
+          from email.parser import BytesParser
+          import os
+          from pathlib import Path
+          import tarfile
+          from zipfile import ZipFile
+
+          from packaging.requirements import Requirement
+
+          wheel, = Path('dist').glob('*.whl')
+          sdist, = Path('dist').glob('*.tar.gz')
+          with ZipFile(wheel) as archive:
+              path, = (name for name in archive.namelist() if name.endswith('.dist-info/METADATA'))
+              wheel_metadata = archive.read(path)
+          with tarfile.open(sdist) as archive:
+              path, = (name for name in archive.getnames() if name.count('/') == 1 and name.endswith('/PKG-INFO'))
+              with archive.extractfile(path) as metadata_file:
+                  sdist_metadata = metadata_file.read()
+
+          for artifact, metadata in ((wheel, wheel_metadata), (sdist, sdist_metadata)):
+              package = BytesParser().parsebytes(metadata)
+              expected_tag = f"v{package['Version']}"
+              if os.environ['GITHUB_REF_NAME'] != expected_tag:
+                  raise SystemExit(f'{artifact.name} must be released under tag {expected_tag}')
+              for value in package.get_all('Requires-Dist', []):
+                  if Requirement(value).url:
+                      raise SystemExit(f'{artifact.name} contains a direct dependency PyPI rejects: {value}')
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: distributions
+          path: dist/*
+          if-no-files-found: error
+
+  test-distributions:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: '3.11'
+            extension: .whl
+            extras: test
+          - python: '3.12'
+            extension: .whl
+            extras: test,browser
+          - python: '3.14'
+            extension: .tar.gz
+            extras: test
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: distributions
+          path: ${{ runner.temp }}/dist
+      - name: Install fonts for TabBraid
+        if: contains(matrix.extras, 'browser')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fontconfig fonts-dejavu-core
+      - name: Test the installed distribution outside the checkout
+        env:
+          DIST_EXTENSION: ${{ matrix.extension }}
+          DIST_EXTRAS: ${{ matrix.extras }}
+        run: |
+          distributions=("$RUNNER_TEMP"/dist/*"$DIST_EXTENSION")
+          test "${#distributions[@]}" -eq 1
+          test -f "${distributions[0]}"
+          work_dir=$(mktemp -d)
+          cp -R tests "$work_dir/"
+          cd "$work_dir"
+          python -m venv .venv
+          source .venv/bin/activate
+          python -m pip install --only-binary=tabbraid "${distributions[0]}[$DIST_EXTRAS]"
+          python -m pip check
+          test -x .venv/bin/tobbyinbox-scheduled-run
+          if [[ "$DIST_EXTRAS" == *,browser ]]; then
+            command -v tabbraid
+          fi
+          python -m pytest -q
+
+          export TOBBYINBOX_STATE_DIR="$work_dir/state"
+          export TOBBYINBOX_ACCESS_TOKEN=release-test
+          python -m tobbyinbox --port 18080 --viewer-port 18081 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 10 --retry-connrefused \
+            --user "tobbyinbox:$TOBBYINBOX_ACCESS_TOKEN" http://127.0.0.1:18080/ > home.html
+          grep -q TobbyInbox home.html
+
+  publish-pypi:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test-distributions
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/project/tobbyinbox/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: distributions
+          path: dist
+      - name: Publish tested distributions to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+
+  github-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: publish-pypi
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: distributions
+          path: dist
+      - name: Attach the published distributions to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=()
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            prerelease=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes "${prerelease[@]}" dist/*

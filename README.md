@@ -156,6 +156,14 @@ Open **Library**, then choose **Personal Information** to browse the question-to
 
 The library lives under `library/` in the app's state directory. It starts with a root map and maintenance guide and one subject directory, `personal-information/`. When the assistant files or updates a document, TobbyInbox updates the subject map.
 
+## Release a version
+
+GitHub Actions builds a wheel and a source distribution for pull requests, pushes to `master`, and version tags. The tests install those distributions in clean virtual environments and launch the installed app. The wheel also runs the TabBraid integration tests on Ubuntu 24.04.
+
+For the first PyPI release, add a [pending Trusted Publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/) for project `tobbyinbox`, owner `ThinkerYzu`, repository `tobby-inbox`, workflow `release.yml`, and environment `pypi`.
+
+Before tagging, update the version in `pyproject.toml` and confirm that all package dependencies resolve from PyPI. In GitHub Actions, wait for the build and distribution tests to pass on the release commit. Push a tag that matches the version, such as `v0.1.0` for version `0.1.0`. The tag workflow reruns the checks, publishes the tested artifacts to PyPI, and attaches them to a GitHub release. Check the workflow run for the status of both uploads.
+
 ## License
 
 TobbyInbox is available under the [MIT License](LICENSE).

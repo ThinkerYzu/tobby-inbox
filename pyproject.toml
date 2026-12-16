@@ -26,6 +26,10 @@ dependencies = [
     "websockets>=15,<19",
 ]
 
+[project.urls]
+Repository = "https://github.com/ThinkerYzu/tobby-inbox"
+Issues = "https://github.com/ThinkerYzu/tobby-inbox/issues"
+
 [project.scripts]
 tobbyinbox-scheduled-run = "tobbyinbox.scheduled_run:main"
 

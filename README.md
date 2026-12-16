@@ -25,6 +25,8 @@ Open [the local app](http://127.0.0.1:8080/) and sign in as `tobbyinbox` with th
 
 In **Chat**, open **Sessions** to resume a conversation or choose **New session**. Each conversation has its own history. All chats use the same TabBraid profile and saved site sign-ins.
 
+The chat history scrolls inside the message pane, keeping the tab strip and composer visible. New messages follow the bottom when you are already there. When you scroll up, the pane keeps your reading position.
+
 ## Local message fixture
 
 In another terminal, serve the synthetic inbox from the repository root:

@@ -79,6 +79,12 @@ For unattended schedules, run that command periodically from cron using the inst
 
 Scheduled browser jobs use the profile associated with the task and run the pinned script through TabBraid. A job records a busy result if the profile is in use by sign-in or chat. In **Results**, open a finished run to see its outcome and mark it seen. **Notifications** has its own count. Select **Notify when it finishes** for a browser job whose success should also create a notification.
 
+## Personal to-dos
+
+Open **To-dos** to create an item, update its title and details, add progress notes, or mark it complete. The assistant can manage the same items through chat. Progress notes show whether they came from you or the assistant.
+
+The shared list is stored in `todos.sqlite3` under the app's state directory. Use **Scheduled tasks** for jobs that should run on the server later.
+
 ## License
 
 TobbyInbox is available under the [MIT License](LICENSE).

@@ -41,7 +41,8 @@ def agent_config(topic: str, session: str) -> AgentConfig:
             "whether to read pages or take actions. Look up saved scripts for "
             "recurring site operations, and save reusable functions after learning them when asked. "
             "Keep passwords and cookies out of saved scripts and returned data. "
-            "Use the task tools to list or schedule work when the user requests it."
+            "Use the scheduled-task tools for jobs that run later and the to-do tools "
+            "for the user's personal follow-ups and progress notes."
         ),
         mcp_config={
             "mcpServers": {

@@ -18,6 +18,7 @@ from starlette.websockets import WebSocket
 
 from tobbyinbox.browser import agent_config, state_path
 from tobbyinbox.schedule_web import schedule_router
+from tobbyinbox.todos_web import todos_router
 from tobbyinbox.viewer import ProfileBusy, ViewerGateway, ViewerManager, ViewerOrigins
 
 auth = HTTPBasic(realm="TobbyInbox", auto_error=False)
@@ -110,6 +111,7 @@ async def protected_chat(scope: Scope, receive: Receive, send: Send) -> None:
 
 web_app.mount("/chat", protected_chat)
 web_app.include_router(schedule_router(require_owner))
+web_app.include_router(todos_router(require_owner))
 
 
 @web_app.get("/")
@@ -134,7 +136,8 @@ def inbox(
     <h1>TobbyInbox</h1>
     <nav aria-label="TobbyInbox">
       <a href="/browser">Browser sign-in</a>
-      <a href="/schedule">Tasks</a>
+      <a href="/todos">To-dos</a>
+      <a href="/schedule">Scheduled tasks</a>
       <a href="/schedule/results">Results <span id="results-count"></span></a>
       <a href="/schedule/notifications">Notifications <span id="notifications-count"></span></a>
     </nav>

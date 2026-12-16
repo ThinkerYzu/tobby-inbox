@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+from dataclasses import asdict
 import json
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from mcp.server.stdio import stdio_server
 
 from tobbyinbox import scheduling as jobs
 from tobbyinbox.scripts import ScriptRegistry, run_script
+from tobbyinbox.todos import TodoNotFound, TodoStore
 
 
 def tool(name: str, description: str, properties: dict, required: tuple[str, ...]) -> types.Tool:
@@ -29,7 +31,7 @@ def tool(name: str, description: str, properties: dict, required: tuple[str, ...
 
 
 STRING = {"type": "string", "minLength": 1}
-REVISION = {"type": "integer", "minimum": 1}
+POSITIVE_INTEGER = {"type": "integer", "minimum": 1}
 OBJECT = {"type": "object"}
 
 SCRIPT_TOOLS = {
@@ -38,7 +40,7 @@ SCRIPT_TOOLS = {
         tool("scripts.list", "List the latest saved web scripts, optionally for one origin.",
              {"origin": STRING}, ()),
         tool("scripts.get", "Read a saved script and its metadata by name and optional revision.",
-             {"name": STRING, "revision": REVISION}, ("name",)),
+             {"name": STRING, "revision": POSITIVE_INTEGER}, ("name",)),
         tool("scripts.save", "Save a JavaScript function for a service origin as a new revision.",
              {
                  "name": STRING, "origin": STRING, "operation": {"enum": ["read", "write"]},
@@ -48,7 +50,7 @@ SCRIPT_TOOLS = {
                  "output_description", "source")),
         tool("scripts.run", "Invoke a saved script in a current TabBraid frame for its service origin.",
              {
-                 "name": STRING, "revision": REVISION, "runtime_id": STRING,
+                 "name": STRING, "revision": POSITIVE_INTEGER, "runtime_id": STRING,
                  "frame_id": STRING, "document_id": STRING, "operation_id": STRING,
                  "arguments": OBJECT,
              }, ("name", "runtime_id", "operation_id", "arguments")),
@@ -64,14 +66,50 @@ TASK_TOOLS = {
             "Schedule user-authorized work using a prompt or a saved script revision and URL.",
             {
                 "name": STRING, "schedule": STRING, "prompt": STRING, "script": STRING,
-                "revision": REVISION, "url": STRING, "arguments": OBJECT,
+                "revision": POSITIVE_INTEGER, "url": STRING, "arguments": OBJECT,
                 "notify": {"type": "boolean"},
             },
             ("name", "schedule"),
         ),
     )
 }
-APPLICATION_TOOLS = {**SCRIPT_TOOLS, **TASK_TOOLS}
+TODO_TOOLS = {
+    item.name: item
+    for item in (
+        tool("todos.list", "List the user's personal to-dos. Defaults to open items.",
+             {"status": {"enum": ["open", "completed", "all"]}}, ()),
+        tool("todos.get", "Read a personal to-do and its progress notes.",
+             {"todo_id": POSITIVE_INTEGER}, ("todo_id",)),
+        tool("todos.create", "Create a personal to-do for the user.",
+             {"title": STRING, "details": {"type": "string"}}, ("title",)),
+        tool("todos.update", "Update the title or details of an existing personal to-do.",
+             {"todo_id": POSITIVE_INTEGER, "title": STRING, "details": {"type": "string"}},
+             ("todo_id",)),
+        tool("todos.add_progress", "Add a progress note to a personal to-do.",
+             {"todo_id": POSITIVE_INTEGER, "text": STRING}, ("todo_id", "text")),
+        tool("todos.complete", "Mark a personal to-do complete.",
+             {"todo_id": POSITIVE_INTEGER}, ("todo_id",)),
+    )
+}
+APPLICATION_TOOLS = {**SCRIPT_TOOLS, **TASK_TOOLS, **TODO_TOOLS}
+
+
+def todo_tool(name: str, args: dict, state: Path) -> dict:
+    todos = TodoStore(state / "todos.sqlite3")
+    if name == "todos.list":
+        return {"todos": [asdict(todo) for todo in todos.list(**args)]}
+    if name == "todos.get":
+        todo, notes = todos.view(**args)
+        return {"todo": asdict(todo), "progress": [asdict(note) for note in notes]}
+    if name == "todos.create":
+        return asdict(todos.create(**args))
+    if name == "todos.update":
+        return asdict(todos.update(**args))
+    if name == "todos.add_progress":
+        return asdict(todos.add_progress(**args, author="assistant"))
+    if name == "todos.complete":
+        return asdict(todos.complete(**args))
+    raise ValueError("Unknown personal to-do tool.")
 
 
 def scheduled_tool(name: str, args: dict, state: Path, profile: str) -> dict:
@@ -136,6 +174,8 @@ async def serve(command: str, profile: Path, database: Path, ready: Path | None)
                 try:
                     if name in TASK_TOOLS:
                         return result(scheduled_tool(name, args, database.parent, profile.name))
+                    if name in TODO_TOOLS:
+                        return result(todo_tool(name, args, database.parent))
                     if name == "scripts.list":
                         return result({"scripts": registry.list(**args)})
                     if name == "scripts.get":
@@ -144,7 +184,7 @@ async def serve(command: str, profile: Path, database: Path, ready: Path | None)
                         return result(registry.save(**args))
                     script = registry.get(args.pop("name"), args.pop("revision", None))
                     return await run_script(browser, script, **args)
-                except ValueError as error:
+                except (ValueError, TodoNotFound) as error:
                     return result({"error": str(error)}, error=True)
 
             async def list_resources(_context, params):
@@ -155,7 +195,7 @@ async def serve(command: str, profile: Path, database: Path, ready: Path | None)
                 return await browser.read_resource(params.uri)
 
             server = Server(
-                "TabBraid with TobbyInbox scripts",
+                "TabBraid with TobbyInbox tools",
                 instructions="Use the saved-script tools for recurring operations on a website.",
                 on_list_tools=list_tools,
                 on_call_tool=call_tool,

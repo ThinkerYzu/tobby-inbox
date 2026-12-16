@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from tobbyinbox import scheduling as jobs
 from tobbyinbox.browser import profile_path
 from tobbyinbox.scripts import ScriptRegistry
+from tobbyinbox.web_access import same_origin
 
 templates = Jinja2Templates(directory=Path(__file__).with_name("templates"))
 
@@ -43,11 +44,6 @@ class TaskForm(BaseModel):
             cfg=cfg, prompt=self.prompt, name=self.script, revision=self.revision, url=self.url,
             arguments=inputs, profile=profile_path("inbox", "main").name, notify=self.notify,
         )
-
-
-def same_origin(request: Request) -> None:
-    if request.headers.get("origin") != str(request.base_url).rstrip("/"):
-        raise HTTPException(403, "This action must come from TobbyInbox.")
 
 
 def render(request: Request, cfg, section: str, **context):

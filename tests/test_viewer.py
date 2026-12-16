@@ -62,7 +62,10 @@ async def test_browser_form_checks_owner_and_origin(origins):
     ) as client:
         assert (await client.get("/browser")).status_code == 401
         client.auth = ("tobbyinbox", "test-token")
-        assert (await client.get("/browser")).status_code == 200
+        browser = await client.get("/browser")
+        assert browser.status_code == 200
+        assert "<title>Browser · TobbyInbox</title>" in browser.text
+        assert "<h1>Browser</h1>" in browser.text
         denied = await client.post(
             "/browser/start", data={"url": "https://example.test/"},
             headers={"Origin": VIEWER_ORIGIN},
@@ -73,6 +76,14 @@ async def test_browser_form_checks_owner_and_origin(origins):
 @pytest.mark.anyio
 async def test_viewer_relay_maps_credentials_and_preserves_frame_policy(origins, upstream):
     calls, base_url = upstream
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=APP_ORIGIN,
+        auth=("tobbyinbox", "test-token"),
+    ) as client:
+        browser = await client.get("/browser")
+        assert browser.status_code == 200
+        assert "<button>Close browser</button>" in browser.text
+
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url=VIEWER_ORIGIN,
     ) as client:

@@ -35,7 +35,7 @@ viewer = ViewerManager()
 
 def require_chat_profile() -> None:
     if viewer.reserved:
-        action = "finish the shared browser step" if viewer.shared else "finish sign-in"
+        action = "finish the shared browser step" if viewer.shared else "close the browser"
         raise SubmitRejected(f"The browser profile is in use. Please {action} before using chat.")
 
 

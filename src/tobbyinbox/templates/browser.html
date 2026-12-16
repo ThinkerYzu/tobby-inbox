@@ -1,11 +1,11 @@
 {% extends "workspace.html" %}
 {% set active_tab = "browser" %}
-{% block title %}Browser sign-in · TobbyInbox{% endblock %}
+{% block title %}Browser · TobbyInbox{% endblock %}
 {% block content %}
-  <h1>Browser sign-in</h1>
+  <h1>Browser</h1>
   {% if target %}
     <form class="toolbar" method="post" action="/browser/finish">
-      <button>Finish sign-in</button>
+      <button>Close browser</button>
     </form>
     <iframe class="browser-viewer" src="{{ target }}" title="TabBraid browser"></iframe>
   {% else %}

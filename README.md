@@ -55,9 +55,11 @@ The assistant should open **Room booking for Thursday** and report that Avery wa
 
 The app finds `tabbraid` on PATH. To use a custom installation, set `TOBBYINBOX_TABBRAID` to its executable. TabBraid stores the shared profile under the ignored `.tobbyinbox/` directory. To use a fresh state directory, set `TOBBYINBOX_STATE_DIR` before starting the app. The default test suite uses local synthetic data and runs without a live Claude Code session.
 
-## Embedded browser sign-in
+<a id="embedded-browser-sign-in"></a>
 
-With TabBraid installed, open the **Browser** tab. Enter the website URL, open the viewer, and sign in directly on the website inside the frame. Choose **Finish sign-in** to release the profile for chat. The next TabBraid launch can use the profile's saved cookies while the website accepts them. Finish any active chat turn before starting sign-in.
+## Embedded browser
+
+With TabBraid installed, open the **Browser** tab and enter a website URL. You can interact with the site in the viewer and sign in there when needed. Choose **Close browser** to release the profile for chat. TabBraid can reuse saved cookies while the website accepts them. Finish any active chat turn before opening the viewer.
 
 For server hosting, set `TOBBYINBOX_APP_ORIGIN` and `TOBBYINBOX_VIEWER_ORIGIN` to distinct, same-site HTTPS origins. Route both hosts to the same TobbyInbox ASGI process. The reverse proxy must preserve the external host and scheme, support WebSocket upgrades and streaming HTTP, and omit viewer query strings from access logs. Keep TabBraid itself on the server's loopback interface. The embedded viewer supports WebSocket and TabBraid's HTTP polling fallback.
 

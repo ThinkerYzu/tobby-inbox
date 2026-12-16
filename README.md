@@ -10,14 +10,14 @@ TobbyInbox is an early prototype for local, single-user testing. The current ver
 
 For chat or scheduled prompts, [sign in to Claude Code](#sign-in-to-claude-code) before installing TobbyInbox.
 
-On a fresh Ubuntu 24.04 LTS or 26.04 LTS installation, install Git, Python's virtual environment support, and `curl` for the Claude Code installer:
+On a fresh Ubuntu 24.04 LTS or 26.04 LTS installation, install Python's virtual environment support and `curl` for the Claude Code installer:
 
 ```sh
 sudo apt update
-sudo apt install ca-certificates curl git python3 python3-venv
+sudo apt install ca-certificates curl python3 python3-venv
 ```
 
-On other systems, use Python 3.11 or later with `venv` and Git.
+On other systems, use Python 3.11 or later with `venv`.
 
 ### Sign in to Claude Code
 
@@ -34,18 +34,15 @@ If Claude Code is already installed, run `claude --version` and `claude`. Finish
 
 ### Install TobbyInbox
 
-Clone the public repository, then install and test as your regular user:
+Install the [PyPI package](https://pypi.org/project/tobbyinbox/) as your regular user. Use the directory where you want TobbyInbox to keep its local state:
 
 ```sh
-git clone https://github.com/ThinkerYzu/tobby-inbox.git
-cd tobby-inbox
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install -e '.[test]'
-python -m pytest
+python -m pip install tobbyinbox
 ```
 
-These steps install the web app and its bundled scheduler. For browser support, follow [Install TabBraid](#install-browser-and-chat-support).
+The package includes the web app and installs its scheduler dependency. For browser support, follow [Install TabBraid](#install-browser-and-chat-support).
 
 Set a local access token and run the web app:
 
@@ -60,6 +57,19 @@ Open [the local app](http://127.0.0.1:8080/) and sign in as `tobbyinbox` with th
 In **Chat**, open **Sessions** to resume a conversation or choose **New session**. Each conversation has its own history. All chats use the same TabBraid profile and saved site sign-ins.
 
 The chat history scrolls inside the message pane, keeping the tab strip and composer visible. New messages follow the bottom when you are already there. When you scroll up, the pane keeps your reading position.
+
+## Install from source
+
+For development or to run the synthetic inbox, install Git, clone the public repository, and run the tests:
+
+```sh
+git clone https://github.com/ThinkerYzu/tobby-inbox.git
+cd tobby-inbox
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e '.[test]'
+python -m pytest
+```
 
 ## Local message fixture
 
@@ -83,14 +93,14 @@ TabBraid publishes a prebuilt wheel for x86-64 Linux with glibc 2.39 or later, i
 sudo apt install fontconfig fonts-dejavu-core
 ```
 
-From the TobbyInbox checkout, activate the same virtual environment and install the TabBraid binary from PyPI. The `--only-binary=tabbraid` flag requires a prebuilt wheel for TabBraid. The wheel includes the native browser runtime and installs the `tabbraid` command in the virtual environment.
+Activate TobbyInbox's virtual environment and install the TabBraid binary from PyPI. The `--only-binary=tabbraid` flag requires a prebuilt wheel for TabBraid. The wheel includes the native browser runtime and installs the `tabbraid` command in the virtual environment.
 
 ```sh
 . .venv/bin/activate
 python -m pip install --only-binary=tabbraid tabbraid==0.1.3
-command -v tabbraid
-python -m pytest
 ```
+
+To check the installation, run `command -v tabbraid`. If you installed from source, run `python -m pytest` in the checkout to include the TabBraid integration tests.
 
 You can also download the Linux wheel from the [TabBraid 0.1.3 release](https://github.com/ThinkerYzu/tabbraid/releases/tag/v0.1.3) and install it from the directory containing the file with `python -m pip install ./tabbraid-0.1.3-py3-none-manylinux_2_39_x86_64.whl`. See the [TabBraid host requirements](https://github.com/ThinkerYzu/tabbraid/blob/master/docs/build.md#build-a-viewer-wheel-for-uvx) for other platforms.
 

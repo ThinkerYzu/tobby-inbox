@@ -71,6 +71,10 @@ async def workspace_socket(
                 continue
             if not isinstance(frame, dict):
                 continue
+            if frame.get("event") == "ping":
+                async with send_lock:
+                    await send({"type": "websocket.send", "text": '{"event":"pong"}'})
+                continue
             name, number, event = (frame.get(key) for key in ("channel", "id", "event"))
             if name not in ("chat", "viewer") or type(number) is not int:
                 continue

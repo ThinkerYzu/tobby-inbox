@@ -1,9 +1,46 @@
 (() => {
   const endpoint = new URL("/chat/ws", location.href);
   endpoint.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  const CONNECT_TIMEOUT_MS = 25000;
+  const CHAT_ATTACH_TIMEOUT_MS = 4000;
   let socket = null;
+  let probeTimer = null;
   let nextId = 0;
   const channels = new Map();
+
+  function decode(data) {
+    try { return JSON.parse(data); } catch { return null; }
+  }
+
+  function connectionLost(connection) {
+    if (socket !== connection) return;
+    socket = null;
+    clearTimeout(probeTimer);
+    probeTimer = null;
+    const lost = [...channels.values()];
+    channels.clear();
+    lost.forEach(channel => channel.close());
+  }
+
+  function restartConnection(connection) {
+    if (socket !== connection) return;
+    // Notify the logical channels now. Firefox may take time to deliver the close event.
+    connectionLost(connection);
+    connection.close();
+  }
+
+  function checkConnection() {
+    const connection = socket;
+    if (document.visibilityState !== "visible" || connection?.readyState !== WebSocket.OPEN ||
+        !channels.has("chat") || probeTimer !== null) return;
+    send({ event: "ping" });
+    probeTimer = setTimeout(() => restartConnection(connection), CHAT_ATTACH_TIMEOUT_MS);
+  }
+
+  document.addEventListener("visibilitychange", checkConnection);
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) checkConnection();
+  });
 
   function send(frame) {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame));
@@ -18,6 +55,7 @@
 
   function requestChannel(channel) {
     if (channels.get(channel.name) !== channel) return;
+    channel.opening?.();
     send({ channel: channel.name, id: channel.id, event: "open", token: channel.token });
   }
 
@@ -36,27 +74,28 @@
       };
       connection.onmessage = ({ data }) => {
         if (socket !== connection) return;
-        let frame;
-        try { frame = JSON.parse(data); } catch { return; }
-        const target = channels.get(frame.channel);
+        const frame = decode(data);
+        if (frame?.event === "pong") {
+          clearTimeout(probeTimer);
+          probeTimer = null;
+          return;
+        }
+        const target = channels.get(frame?.channel);
         if (!target || target.id !== frame.id) return;
         if (frame.event === "open") target.open();
         if (frame.event === "message") target.message(frame.data);
         if (frame.event === "close") disconnect(target);
       };
-      connection.onclose = () => {
-        if (socket !== connection) return;
-        socket = null;
-        const lost = [...channels.values()];
-        channels.clear();
-        lost.forEach(target => target.close());
-      };
+      connection.onclose = () => connectionLost(connection);
     }
     return {
       send: data => {
         if (channels.get(name) === channel) send({ channel: name, id: channel.id, event: "message", data });
       },
       close: () => disconnect(channel, false),
+      restart: () => {
+        if (channels.get(name) === channel && socket) restartConnection(socket);
+      },
     };
   }
 
@@ -64,27 +103,49 @@
   class ChatSocket {
     constructor() {
       this.readyState = WebSocket.CONNECTING;
+      this.waitingFor = null;
       this.channel = openChannel("chat", {
+        opening: () => this.watch(CHAT_ATTACH_TIMEOUT_MS),
         open: () => {
           this.readyState = WebSocket.OPEN;
           this.onopen?.();
         },
-        message: data => this.onmessage?.({ data }),
-        close: () => {
-          this.readyState = WebSocket.CLOSED;
-          this.onclose?.();
+        message: data => {
+          const reply = decode(data);
+          if (reply?.type === "attached" && (!this.waitingFor || reply.session === this.waitingFor)) {
+            clearTimeout(this.watchdog);
+          }
+          this.onmessage?.({ data });
         },
+        close: () => this.didClose(),
       });
+      this.watch(CONNECT_TIMEOUT_MS);
+    }
+
+    watch(duration) {
+      clearTimeout(this.watchdog);
+      this.watchdog = setTimeout(() => this.channel.restart(), duration);
     }
 
     send(data) {
+      const command = decode(data);
+      if (command?.type === "attach") {
+        this.waitingFor = command.session;
+        this.watch(CHAT_ATTACH_TIMEOUT_MS);
+      }
       this.channel.send(data);
     }
 
-    close() {
+    didClose() {
+      if (this.readyState === WebSocket.CLOSED) return;
       this.readyState = WebSocket.CLOSED;
-      this.channel.close();
+      clearTimeout(this.watchdog);
       this.onclose?.();
+    }
+
+    close() {
+      this.channel.close();
+      this.didClose();
     }
   }
   window.TobbyInboxWorkspace = { ChatSocket };

@@ -44,6 +44,8 @@ def test_workspace_routes_chat_and_authorized_viewer_on_one_socket(monkeypatch, 
     assert client.get("/", auth=("tobbyinbox", "fixture")).status_code == 200
     with connect() as ws:
         assert ws.accepted_subprotocol == PROTOCOL
+        ws.send_json({"event": "ping"})
+        assert ws.receive_json() == {"event": "pong"}
         send(ws, "viewer", 1, "open", token="invalid")
         receive(ws, "viewer", 1, "close")
 

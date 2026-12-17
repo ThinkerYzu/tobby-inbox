@@ -116,6 +116,8 @@ def main() -> None:
     if token is None:
         token = generated_token = secrets.token_urlsafe(32)
     os.environ["TOBBYINBOX_ACCESS_TOKEN"] = token
+    # Chat drives Claude through a hidden terminal, so its onboarding screen cannot be answered.
+    os.environ.setdefault("IS_DEMO", "1")
     serve(parser, args, generated_token=generated_token)
 
 

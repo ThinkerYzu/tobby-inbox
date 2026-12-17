@@ -1,0 +1,5 @@
+--- a/agentproxy/transcript_tailer.py
++++ b/agentproxy/transcript_tailer.py
+@@ -39 +39 @@
+-PROJECTS_ROOT = Path.home() / ".claude" / "projects"
++PROJECTS_ROOT = Path(os.environ.get("CLAUDE_CONFIG_DIR") or (Path.home() / ".claude")) / "projects"

@@ -13,6 +13,9 @@ modules:
       - >-
         python3 -m pip --python /app/venv/bin/python install
         --no-index --find-links=. --only-binary=:all: tobbyinbox tabbraid
+      - >-
+        patch --batch -p1 -d "$(/app/venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+        -i "$PWD/agent-proxy-claude-config-dir.patch"
       - install -Dm755 launcher.py /app/bin/tobbyinbox-flatpak
       - install -Dm644 __main__.py /app/bin/tobbyinbox_server.py
       - install -Dm644 io.github.ThinkerYzu.TobbyInbox.desktop /app/share/applications/io.github.ThinkerYzu.TobbyInbox.desktop
@@ -20,6 +23,8 @@ modules:
       - install -Dm644 io.github.ThinkerYzu.TobbyInbox.metainfo.xml /app/share/metainfo/io.github.ThinkerYzu.TobbyInbox.metainfo.xml
     sources:
       - python-wheels.json
+      - type: file
+        path: agent-proxy-claude-config-dir.patch
       - type: file
         path: launcher.py
       - type: file

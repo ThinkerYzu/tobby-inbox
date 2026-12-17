@@ -38,3 +38,5 @@ flatpak build-bundle --arch=x86_64 \
 ```
 
 To update either Python package, run `python3 packaging/flatpak/resolve-wheels.py TOBBYINBOX_VERSION TABBRAID_VERSION` and save its output as `packaging/flatpak/python-wheels.json`. To update Claude Code, verify the vendor's signed release manifest and update the version and `linux-x64` SHA-256 in the launcher. [Claude Code binary verification](https://code.claude.com/docs/en/setup#binary-integrity-and-code-signing)
+
+The build patches the bundled agent-proxy to look for chat transcripts under `CLAUDE_CONFIG_DIR`. When updating agent-proxy, check whether its release already honors that setting. The launcher uses Claude Code's `IS_DEMO` option to skip terminal onboarding in the hidden web chat session. [Claude Code environment variables](https://code.claude.com/docs/en/env-vars)

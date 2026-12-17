@@ -6,7 +6,7 @@ from mcp import Client, StdioServerParameters
 import pytest
 
 from tobbyinbox.app import app
-from tobbyinbox.library import Library, LibraryNotFound, MAP
+from tobbyinbox.library import Library, LibraryNotFound, MAP, PROFILE_QUESTIONS, USER_PROFILE
 
 FILE = {
     "slug": "community-center-pass",
@@ -28,7 +28,7 @@ def test_library_initializes_maps_and_rules_and_updates_in_place(tmp_path):
     assert "[Personal Information](personal-information/README.md)" in library.read("README.md").body
     assert "Find a personal reference document" in library.read(MAP).body
     assert "Scope" in library.read("personal-information/MAINTENANCE.md").body.title()
-    assert library.list() == []
+    assert [document.path for document in library.list()] == [USER_PROFILE]
 
     original = library.file(**FILE)
     assert original.path == DOCUMENT
@@ -39,10 +39,26 @@ def test_library_initializes_maps_and_rules_and_updates_in_place(tmp_path):
         library.file(**FILE)
 
     updated = library.update(DOCUMENT, question="When should I renew the pass?", body="Renew in May.")
-    assert library.list() == [updated]
+    assert {document.path for document in library.list()} == {USER_PROFILE, updated.path}
     assert "When should I renew the pass?" in library.read(MAP).body
     assert "When does the center membership expire?" not in library.read(MAP).body
-    assert library.search("renew in May") == [updated]
+    assert library.search("renew May membership") == [updated]
+
+
+def test_user_profile_is_seeded_in_existing_libraries_and_preserves_answers(tmp_path):
+    library = Library(tmp_path)
+    existing = library.file(**FILE)
+    profile_path = library.root / USER_PROFILE
+    profile_path.unlink()
+
+    reopened = Library(tmp_path)
+    profile = reopened.read(USER_PROFILE)
+    assert all(f"## {question}\n\nUnanswered." in profile.body for question in PROFILE_QUESTIONS)
+    assert "[User profile](user-profile.md)" in reopened.read(MAP).body
+    assert reopened.read(DOCUMENT) == existing
+
+    updated = reopened.update(USER_PROFILE, body=profile.body.replace("Unanswered.", "Track project milestones.", 1))
+    assert Library(tmp_path).read(USER_PROFILE) == updated
 
 
 def test_library_rejects_outside_paths_and_preserves_the_filing_guides(tmp_path):

@@ -14,6 +14,25 @@ import yaml
 
 SUBJECT = "personal-information"
 MAP = f"{SUBJECT}/README.md"
+USER_PROFILE = f"{SUBJECT}/user-profile.md"
+PROFILE_QUESTIONS = (
+    "What would you most like me to help you with?",
+    "Which responsibilities, projects, or follow-ups should I track?",
+    "When would you like me to remind you or check in?",
+    "What kinds of help should I offer only when you ask?",
+    "What name should I use for you?",
+    "How should I address you in messages?",
+    "What is your primary email address?",
+    "Which email service should I use by default?",
+    "What city or region are you based in?",
+    "What time zone should I use for dates and reminders?",
+    "What language should I use by default?",
+    "How do you prefer dates and times to be written?",
+    "What are your usual working days and hours?",
+    "When should I avoid sending reminders?",
+    "How much detail do you prefer in replies?",
+    "Which calendar and messaging services do you use?",
+)
 ROOT_MAP = """# Knowledge base
 
 - [Personal Information](personal-information/README.md)
@@ -105,7 +124,18 @@ class Library:
                 path = self.root / relative
                 if not path.exists():
                     atomic_write(path, text)
-            if not (self.root / MAP).exists():
+            profile = self.root / USER_PROFILE
+            if not profile.exists() and not profile.is_symlink():
+                body = "# User profile\n\n" + "\n\n".join(
+                    f"## {question}\n\nUnanswered." for question in PROFILE_QUESTIONS
+                )
+                self._save(
+                    USER_PROFILE, "User profile",
+                    "Basic information and preferences confirmed by the owner.",
+                    "What basic information and preferences should the assistant remember?",
+                    body,
+                )
+            elif not (self.root / MAP).exists():
                 self._write_map()
 
     @contextmanager

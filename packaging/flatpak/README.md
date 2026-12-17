@@ -25,17 +25,17 @@ The launcher also accepts TobbyInbox's `--port`, `--viewer-port`, and `--schedul
 
 ## Build the bundle
 
-Install `flatpak-builder` and the SDK, then run the build commands from the repository root. The manifest installs hash-locked wheels with pip inside the offline build sandbox.
+On x86-64 Ubuntu, install the build tools, SDK, and runtime once. From the repository root, run the script to build the bundle.
 
 ```sh
+sudo apt update
+sudo apt install flatpak flatpak-builder
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 flatpak install --user flathub org.freedesktop.Sdk//25.08 org.freedesktop.Platform//25.08
-mkdir -p build
-flatpak-builder --force-clean --user --arch=x86_64 --state-dir=build/flatpak-cache \
-  --repo=build/flatpak-repo build/flatpak packaging/flatpak/io.github.ThinkerYzu.TobbyInbox.yml
-flatpak build-bundle --arch=x86_64 \
-  --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
-  build/flatpak-repo TobbyInbox-0.1.0-x86_64.flatpak io.github.ThinkerYzu.TobbyInbox
+./packaging/flatpak/build.sh
 ```
+
+The script prints the full path to `build/flatpak-artifacts/TobbyInbox-<version>-x86_64.flatpak`. It reads the version from the TobbyInbox wheel installed by the manifest. The script reuses its build cache, and the manifest installs hash-locked wheels inside the offline build sandbox.
 
 To update either Python package, run `python3 packaging/flatpak/resolve-wheels.py TOBBYINBOX_VERSION TABBRAID_VERSION` and save its output as `packaging/flatpak/python-wheels.json`. To update Claude Code, verify the vendor's signed release manifest and update the version and `linux-x64` SHA-256 in the launcher. [Claude Code binary verification](https://code.claude.com/docs/en/setup#binary-integrity-and-code-signing)
 

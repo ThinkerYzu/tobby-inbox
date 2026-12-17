@@ -37,6 +37,14 @@ flatpak install --user flathub org.freedesktop.Sdk//25.08 org.freedesktop.Platfo
 
 The script prints the full path to `build/flatpak-artifacts/TobbyInbox-<version>-x86_64.flatpak`. It reads the version from the TobbyInbox wheel installed by the manifest. The script reuses its build cache, and the manifest installs hash-locked wheels inside the offline build sandbox.
 
+For local testing, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and build the TobbyInbox wheel from the current checkout, including uncommitted changes.
+
+```sh
+./packaging/flatpak/build.sh --from-source
+```
+
+This writes `build/flatpak-artifacts/TobbyInbox-<version>-local-x86_64.flatpak`. The script updates the wheel lock in a temporary staging directory and keeps the other dependencies pinned. Both bundles use the same application ID, so installing either one updates the same local app.
+
 To update either Python package, run `python3 packaging/flatpak/resolve-wheels.py TOBBYINBOX_VERSION TABBRAID_VERSION` and save its output as `packaging/flatpak/python-wheels.json`. To update Claude Code, verify the vendor's signed release manifest and update the version and `linux-x64` SHA-256 in the launcher. [Claude Code binary verification](https://code.claude.com/docs/en/setup#binary-integrity-and-code-signing)
 
 The build patches the bundled agent-proxy to look for chat transcripts under `CLAUDE_CONFIG_DIR`. When updating agent-proxy, check whether its release already honors that setting. The launcher uses Claude Code's `IS_DEMO` option to skip terminal onboarding in the hidden web chat session. [Claude Code environment variables](https://code.claude.com/docs/en/env-vars)

@@ -1,8 +1,9 @@
-"""Run the app and its viewer on two local origins."""
+"""Run the app and its viewer on separate origins."""
 
 import argparse
 from contextlib import ExitStack
 import errno
+from ipaddress import IPv4Address
 import os
 import socket
 
@@ -10,6 +11,8 @@ import uvicorn
 
 import tobbyinbox
 from tobbyinbox.scheduling import SCHEDULER_MODES
+
+LOOPBACK = "127.0.0.1"
 
 
 def login_id_argument(value: str) -> str:
@@ -26,6 +29,14 @@ def add_server_arguments(parser: argparse.ArgumentParser) -> None:
         "--login-id", type=login_id_argument, default=os.environ.get("TOBBYINBOX_LOGIN_ID", "tobbyinbox"),
         help="Login ID for the local web UI (defaults to tobbyinbox)",
     )
+    parser.add_argument(
+        "--host", type=IPv4Address, default=LOOPBACK,
+        help="IPv4 address to bind both ports (default: 127.0.0.1, all interfaces: 0.0.0.0)",
+    )
+    parser.add_argument(
+        "--advertise-host", type=IPv4Address,
+        help="IPv4 address that browsers use for the app and viewer URLs",
+    )
     parser.add_argument("--port", type=int, help="App port (prefers 8080 when omitted)")
     parser.add_argument("--viewer-port", type=int, help="Viewer port (prefers 8081 when omitted)")
     parser.add_argument(
@@ -34,11 +45,11 @@ def add_server_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def listen(port: int) -> socket.socket:
+def listen(port: int, host: str = LOOPBACK) -> socket.socket:
     listener = socket.socket()
     try:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind(("127.0.0.1", port))
+        listener.bind((host, port))
         listener.listen(2048)
     except OSError:
         listener.close()
@@ -51,32 +62,39 @@ def serve(parser: argparse.ArgumentParser, args: argparse.Namespace, *, generate
     if len(set(explicit)) != len(explicit) or not all(0 < port < 65536 for port in explicit):
         parser.error("Choose distinct ports between 1 and 65535.")
 
+    if args.advertise_host is not None and args.advertise_host.is_unspecified:
+        parser.error("--advertise-host must be a reachable IPv4 address. Use the server's private IP.")
+    host = str(args.host)
+    advertised_host = args.advertise_host or (LOOPBACK if args.host.is_unspecified else host)
+
     endpoints = [("app", args.port, 8080), ("viewer", args.viewer_port, 8081)]
     with ExitStack() as stack:
         sockets = {}
         for name, requested_port, default_port in sorted(endpoints, key=lambda endpoint: endpoint[1] is None):
             port = default_port if requested_port is None else requested_port
             try:
-                listener = listen(port)
+                listener = listen(port, host)
             except OSError as error:
                 if requested_port is not None or error.errno != errno.EADDRINUSE:
-                    parser.exit(1, f"Cannot start the {name} on 127.0.0.1:{port}: {error.strerror}\n")
-                listener = listen(0)
+                    parser.exit(1, f"Cannot start the {name} on {host}:{port}: {error.strerror}\n")
+                listener = listen(0, host)
             sockets[name] = stack.enter_context(listener)
 
         app_port = sockets["app"].getsockname()[1]
         viewer_port = sockets["viewer"].getsockname()[1]
-        app_origin = f"http://127.0.0.1:{app_port}"
+        app_origin = f"http://{advertised_host}:{app_port}"
         os.environ["TOBBYINBOX_APP_ORIGIN"] = app_origin
-        os.environ["TOBBYINBOX_VIEWER_ORIGIN"] = f"http://127.0.0.1:{viewer_port}"
+        os.environ["TOBBYINBOX_VIEWER_ORIGIN"] = f"http://{advertised_host}:{viewer_port}"
         os.environ["TOBBYINBOX_LOGIN_ID"] = args.login_id
         if args.scheduler is not None:
             os.environ["TOBBYINBOX_SCHEDULER"] = args.scheduler
         config = uvicorn.Config(
-            "tobbyinbox.app:app", host="127.0.0.1", port=app_port,
+            "tobbyinbox.app:app", host=host, port=app_port,
             ws="websockets-sansio", access_log=False, log_level="warning",
         )
         print(f"Open TobbyInbox at {app_origin}/ and sign in as {args.login_id}.", flush=True)
+        if args.host.is_unspecified and args.advertise_host is None:
+            print("For remote browser access, set --advertise-host to this machine's IPv4 address.", flush=True)
         if generated_token is not None:
             print(f"Local access token: {generated_token}", flush=True)
         uvicorn.Server(config).run(sockets=[sockets["app"], sockets["viewer"]])

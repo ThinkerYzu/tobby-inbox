@@ -25,6 +25,16 @@ At launch, TobbyInbox checks the Claude CLI for a missing or expired sign-in. In
 
 The launcher also accepts TobbyInbox's `--port`, `--viewer-port`, and `--scheduler` options. Keep the app running for its bundled scheduler to tick.
 
+### Access from another machine
+
+With a [bundle built from the current checkout](#build-the-bundle), use `--host 0.0.0.0` to listen on all IPv4 interfaces. Set `--advertise-host` to the server's private IP so the other machine can open both the web UI and the embedded viewer.
+
+```sh
+flatpak run io.github.ThinkerYzu.TobbyInbox --host 0.0.0.0 --advertise-host 192.168.1.10
+```
+
+Open the URL printed by the launcher on the other machine. Both ports must be reachable on the private network. TobbyInbox uses a single account and sends its Basic authentication credentials over HTTP. Use a trusted private network or an HTTPS reverse proxy.
+
 ## Build the bundle
 
 On x86-64 Ubuntu, install the build tools, SDK, and runtime once. From the repository root, run the script to build the bundle.

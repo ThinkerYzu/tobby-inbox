@@ -7,7 +7,15 @@ import pytest
 from tobbyinbox import __main__ as launcher
 
 
-def test_busy_defaults_use_distinct_free_ports(monkeypatch, capsys):
+@pytest.mark.parametrize(
+    ("host_options", "bind_host", "advertised_host"),
+    [
+        ([], "127.0.0.1", "127.0.0.1"),
+        (["--host", "0.0.0.0"], "0.0.0.0", "127.0.0.1"),
+        (["--host", "0.0.0.0", "--advertise-host", "192.168.1.10"], "0.0.0.0", "192.168.1.10"),
+    ],
+)
+def test_busy_defaults_use_distinct_free_ports(monkeypatch, capsys, host_options, bind_host, advertised_host):
     monkeypatch.setenv("TOBBYINBOX_LOGIN_ID", "environment-id")
     parser = argparse.ArgumentParser()
     launcher.add_server_arguments(parser)
@@ -15,23 +23,24 @@ def test_busy_defaults_use_distinct_free_ports(monkeypatch, capsys):
 
     def assert_origins(server, *, sockets):
         app_port, viewer_port = [listener.getsockname()[1] for listener in sockets]
-        assert all(listener.getsockname()[0] == "127.0.0.1" for listener in sockets)
+        assert all(listener.getsockname()[0] == bind_host for listener in sockets)
         assert len({app_port, viewer_port, *occupied.values()}) == 4
-        assert os.environ["TOBBYINBOX_APP_ORIGIN"] == f"http://127.0.0.1:{app_port}"
-        assert os.environ["TOBBYINBOX_VIEWER_ORIGIN"] == f"http://127.0.0.1:{viewer_port}"
+        assert os.environ["TOBBYINBOX_APP_ORIGIN"] == f"http://{advertised_host}:{app_port}"
+        assert os.environ["TOBBYINBOX_VIEWER_ORIGIN"] == f"http://{advertised_host}:{viewer_port}"
         assert os.environ["TOBBYINBOX_LOGIN_ID"] == "reviewer"
         output = capsys.readouterr().out
-        assert f"http://127.0.0.1:{app_port}/" in output
+        assert f"http://{advertised_host}:{app_port}/" in output
         assert "sign in as reviewer." in output
         assert "Local access token: generated-for-test" in output
 
     with ExitStack() as stack:
         occupied = {port: stack.enter_context(listen(0)).getsockname()[1] for port in (8080, 8081)}
-        monkeypatch.setattr(launcher, "listen", lambda port: listen(occupied.get(port, port)))
+        monkeypatch.setattr(launcher, "listen", lambda port, host: listen(occupied.get(port, port), host))
         monkeypatch.setattr(launcher.uvicorn.Server, "run", assert_origins)
         monkeypatch.setenv("TOBBYINBOX_APP_ORIGIN", "")
         monkeypatch.setenv("TOBBYINBOX_VIEWER_ORIGIN", "")
-        launcher.serve(parser, parser.parse_args(["--login-id", "reviewer"]), generated_token="generated-for-test")
+        args = parser.parse_args(["--login-id", "reviewer", *host_options])
+        launcher.serve(parser, args, generated_token="generated-for-test")
 
 
 def test_explicit_busy_port_exits_before_printing_token(capsys):

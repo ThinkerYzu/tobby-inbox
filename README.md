@@ -95,7 +95,7 @@ The chat history scrolls inside the message pane, keeping the tab strip and comp
 
 ## Install from source
 
-For development or to run the synthetic inbox, install Git, clone the public repository, and run the tests:
+For development, install Git, clone the public repository, and run the tests.
 
 ```sh
 git clone https://github.com/ThinkerYzu/tobby-inbox.git
@@ -106,11 +106,9 @@ python -m pip install -e '.[test]'
 python -m pytest
 ```
 
-## Try the follow-up workflow
-
 <a id="install-browser-and-chat-support"></a>
 
-### Install TabBraid
+## Install TabBraid for Python
 
 TabBraid publishes a prebuilt wheel for x86-64 Linux with glibc 2.39 or later, including 64-bit Intel or AMD Ubuntu 24.04 LTS and 26.04 LTS. Install Fontconfig and a font package for the wheel:
 
@@ -129,23 +127,7 @@ To check the installation, run `command -v tabbraid`. If you installed from sour
 
 You can also download the Linux wheel from the [TabBraid 0.1.3 release](https://github.com/ThinkerYzu/tabbraid/releases/tag/v0.1.3) and install it from the directory containing the file with `python -m pip install ./tabbraid-0.1.3-py3-none-manylinux_2_39_x86_64.whl`. See the [TabBraid host requirements](https://github.com/ThinkerYzu/tabbraid/blob/master/docs/build.md#build-a-viewer-wheel-for-uvx) for other platforms.
 
-<a id="local-message-fixture"></a>
-
-### Run the fixture workflow
-
-Start TobbyInbox. In a second terminal, run the following command from the repository root to serve the synthetic inbox.
-
-```sh
-python3 -m http.server --bind 127.0.0.1 --directory tests/fixtures/mail 8090
-```
-
-In **Chat**, send this prompt.
-
-> Using TabBraid, open http://127.0.0.1:8090/. Find the email that needs follow-up. Open its detail page and tell me the subject, the requested action, and the deadline.
-
-The assistant should open **Room booking for Thursday** and report that Avery wants a reply confirming whether the room is still needed by Wednesday at noon.
-
-The app finds `tabbraid` on PATH. To use a custom installation, set `TOBBYINBOX_TABBRAID` to its executable. TabBraid stores the shared profile under the ignored `.tobbyinbox/` directory. To use a fresh state directory, set `TOBBYINBOX_STATE_DIR` before starting the app. The default test suite uses local synthetic data and runs without a live Claude Code session.
+The app finds `tabbraid` on PATH. To use a custom installation, set `TOBBYINBOX_TABBRAID` to its executable.
 
 <a id="embedded-browser-sign-in"></a>
 

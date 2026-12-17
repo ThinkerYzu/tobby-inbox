@@ -51,6 +51,20 @@ async def test_inbox_rejects_invalid_credentials(client, monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_custom_login_id_controls_inbox_and_chat_access(client, monkeypatch):
+    monkeypatch.setenv("TOBBYINBOX_ACCESS_TOKEN", "test-token")
+    monkeypatch.setenv("TOBBYINBOX_LOGIN_ID", "reviewer")
+
+    assert (await client.get("/", auth=("tobbyinbox", "test-token"))).status_code == 401
+    assert (await client.get("/", auth=("reviewer", "wrong-token"))).status_code == 401
+    assert (await client.get("/", auth=("reviewer", "test-token"))).status_code == 200
+    assert (await client.get("/chat/sessions/inbox")).status_code == 200
+
+    monkeypatch.setenv("TOBBYINBOX_LOGIN_ID", "new-reviewer")
+    assert (await client.get("/chat/sessions/inbox")).status_code == 403
+
+
+@pytest.mark.anyio
 async def test_owner_can_open_inbox(client, monkeypatch):
     monkeypatch.setenv("TOBBYINBOX_ACCESS_TOKEN", "test-token")
 

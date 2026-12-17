@@ -64,6 +64,8 @@ python -m tobbyinbox
 
 Open [the local app](http://127.0.0.1:8080/) and sign in as `tobbyinbox` with the token printed in your terminal. The development launcher serves the main app on port 8080 and the embedded viewer on port 8081, both on loopback. Use `--port` and `--viewer-port` to change the ports.
 
+When running from the current checkout, use `--login-id reviewer` or set `TOBBYINBOX_LOGIN_ID` to choose a different login ID. Paste the access token into the browser's password field.
+
 In **Chat**, open **Sessions** to resume a conversation or choose **New session**. Each conversation has its own history. All chats use the same TabBraid profile and saved site sign-ins.
 
 The chat history scrolls inside the message pane, keeping the tab strip and composer visible. New messages follow the bottom when you are already there. When you scroll up, the pane keeps your reading position.

@@ -8,10 +8,24 @@ import socket
 
 import uvicorn
 
+import tobbyinbox
 from tobbyinbox.scheduling import SCHEDULER_MODES
 
 
+def login_id_argument(value: str) -> str:
+    if not value or not value.isascii() or not value.isprintable() or ":" in value:
+        raise argparse.ArgumentTypeError("Use a nonempty login ID with printable ASCII and no colon.")
+    # The release Flatpak uses this launcher with a published app that predates custom IDs.
+    if value != "tobbyinbox" and not hasattr(tobbyinbox, "DEFAULT_LOGIN_ID"):
+        raise argparse.ArgumentTypeError("A custom login ID requires a newer app. Build from source to use it.")
+    return value
+
+
 def add_server_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--login-id", type=login_id_argument, default=os.environ.get("TOBBYINBOX_LOGIN_ID", "tobbyinbox"),
+        help="Login ID for the local web UI (defaults to tobbyinbox)",
+    )
     parser.add_argument("--port", type=int, help="App port (prefers 8080 when omitted)")
     parser.add_argument("--viewer-port", type=int, help="Viewer port (prefers 8081 when omitted)")
     parser.add_argument(
@@ -55,13 +69,14 @@ def serve(parser: argparse.ArgumentParser, args: argparse.Namespace, *, generate
         app_origin = f"http://127.0.0.1:{app_port}"
         os.environ["TOBBYINBOX_APP_ORIGIN"] = app_origin
         os.environ["TOBBYINBOX_VIEWER_ORIGIN"] = f"http://127.0.0.1:{viewer_port}"
+        os.environ["TOBBYINBOX_LOGIN_ID"] = args.login_id
         if args.scheduler is not None:
             os.environ["TOBBYINBOX_SCHEDULER"] = args.scheduler
         config = uvicorn.Config(
             "tobbyinbox.app:app", host="127.0.0.1", port=app_port,
             ws="websockets-sansio", access_log=False, log_level="warning",
         )
-        print(f"Open TobbyInbox at {app_origin}/ and sign in as tobbyinbox.", flush=True)
+        print(f"Open TobbyInbox at {app_origin}/ and sign in as {args.login_id}.", flush=True)
         if generated_token is not None:
             print(f"Local access token: {generated_token}", flush=True)
         uvicorn.Server(config).run(sockets=[sockets["app"], sockets["viewer"]])

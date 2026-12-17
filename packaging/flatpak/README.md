@@ -19,6 +19,8 @@ Follow the Claude Code sign-in prompt. Open the URL printed in the terminal and 
 flatpak run io.github.ThinkerYzu.TobbyInbox --access-token 'your-token'
 ```
 
+With a bundle built from the current checkout, set a custom login ID using `--login-id reviewer` or `TOBBYINBOX_LOGIN_ID`. The option takes precedence over the environment variable. The published 0.1.0 app uses the default ID.
+
 At launch, TobbyInbox checks the Claude CLI for a missing or expired sign-in. In a terminal it prompts you to sign in again when needed. On a noninteractive launch it shows how to sign in and starts the local UI. Use `--sign-in` to renew manually.
 
 The launcher also accepts TobbyInbox's `--port`, `--viewer-port`, and `--scheduler` options. Keep the app running for its bundled scheduler to tick.
@@ -60,10 +62,16 @@ flatpak install --user flathub org.flatpak.Builder
 
 The script lints the manifest, builds it with Flathub’s Builder, and lints the resulting local repository under `build/flathub-check/`. Review the dependency sources and permissions against the submission rules before submitting. [Flathub build and lint instructions](https://docs.flathub.org/docs/for-app-authors/submission#build-and-install)
 
-The [local build example](io.github.thinkeryzu.tobby-inbox.yml) packages the released TobbyInbox source with pinned dependency wheels on x86-64. The script stages the checkout's server entry point alongside the manifest for the sandboxed build.
+The [local build example](io.github.thinkeryzu.tobby-inbox.yml) packages the current TobbyInbox checkout with pinned dependency wheels on x86-64. The script stages the app sources alongside the manifest for the sandboxed build.
 
 ```sh
 ./packaging/flatpak/build.sh --flathub packaging/flatpak/io.github.thinkeryzu.tobby-inbox.yml
 ```
 
 The example exports an installable repository. Repository lint reports missing screenshots, developer name, and release information in the current AppStream metadata.
+
+After installing the example, launch it with your chosen local credentials.
+
+```sh
+flatpak run --user io.github.thinkeryzu.tobby-inbox --login-id reviewer --access-token 'your-token'
+```

@@ -67,7 +67,8 @@ if [[ "$option" == --flathub ]]; then
         staged_manifest_dir=$(mktemp -d "$check_dir/.manifest-XXXXXXXX")
         trap 'rm -rf -- "$staged_manifest_dir"' EXIT
         cp -R -- "$script_dir/." "$staged_manifest_dir/"
-        cp -- "$source_root/src/tobbyinbox/__main__.py" "$staged_manifest_dir/"
+        mkdir -- "$staged_manifest_dir/tobbyinbox"
+        cp -R -- "$source_root"/{src,pyproject.toml,README.md,LICENSE} "$staged_manifest_dir/tobbyinbox/"
         manifest=$staged_manifest_dir/${manifest##*/}
     fi
     flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest "$manifest"

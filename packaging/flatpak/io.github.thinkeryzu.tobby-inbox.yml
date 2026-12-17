@@ -1,4 +1,4 @@
-# Run with build.sh --flathub so the server entry point is staged.
+# Run with build.sh --flathub to stage the local application source.
 # The wheel list is specific to Freedesktop SDK 26.08 on x86-64.
 id: io.github.thinkeryzu.tobby-inbox
 runtime: org.freedesktop.Platform
@@ -27,7 +27,7 @@ modules:
         ./ai-crontab ./r2d2box ./agent-proxy ./tobbyinbox tabbraid==0.1.4
       - python3 -m pip --python /app/venv/bin/python check
       - install -Dm755 launcher.py /app/bin/tobbyinbox-flatpak
-      - install -Dm644 __main__.py /app/bin/tobbyinbox_server.py
+      - install -Dm644 tobbyinbox/src/tobbyinbox/__main__.py /app/bin/tobbyinbox_server.py
       - |
         app_id=io.github.thinkeryzu.tobby-inbox
         old_id=io.github.ThinkerYzu.TobbyInbox
@@ -62,9 +62,8 @@ modules:
         url: https://files.pythonhosted.org/packages/13/2c/f8275284918e860dc1c09fd5b32b19ddc554c2d4e416b1df5dbacc293356/thinkeryzu_agent_proxy-0.3.2.tar.gz
         sha256: fa4fdeb972c5d7f979518b26eef11a6334e60ba26f3e2e0f8d7bdc52593de036
         dest: agent-proxy
-      - type: archive
-        url: https://files.pythonhosted.org/packages/f1/9f/6d7f7ecce2119846e6e5efa05ca08225b7588cce34010fcfd6af3d1f51c0/tobbyinbox-0.1.0.tar.gz
-        sha256: e6074e08526cee23c949e5136ad6e16dc4500a28dcddf1f6fa4ea25a740792bd
+      - type: dir
+        path: tobbyinbox
         dest: tobbyinbox
       - type: file
         path: launcher.py
@@ -74,5 +73,3 @@ modules:
         path: io.github.ThinkerYzu.TobbyInbox.metainfo.xml
       - type: file
         path: io.github.ThinkerYzu.TobbyInbox.svg
-      - type: file
-        path: __main__.py

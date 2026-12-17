@@ -16,6 +16,7 @@ from starlette.requests import HTTPConnection
 from starlette.types import Receive, Scope, Send
 from starlette.websockets import WebSocket
 
+from tobbyinbox import DEFAULT_LOGIN_ID
 from tobbyinbox.browser import agent_config, state_path
 from tobbyinbox.chat_sessions import (
     CHAT_OPENING_PROMPT, CHAT_TOPIC, MAIN_SESSION, SESSION_COOKIE, ChatHost, ChatTranscriptStore,
@@ -83,7 +84,11 @@ CHAT_COOKIE = "tobbyinbox_chat"
 
 
 def chat_ticket(access_token: str) -> str:
-    return hmac.digest(access_token.encode("utf-8"), b"tobbyinbox-chat", "sha256").hex()
+    login_id = os.environ.get("TOBBYINBOX_LOGIN_ID", DEFAULT_LOGIN_ID)
+    purpose = b"tobbyinbox-chat"
+    if login_id != DEFAULT_LOGIN_ID:
+        purpose += b"\0" + login_id.encode("utf-8")
+    return hmac.digest(access_token.encode("utf-8"), purpose, "sha256").hex()
 
 
 def require_owner(
@@ -94,11 +99,12 @@ def require_owner(
         raise HTTPException(status_code=503, detail="Access is not configured.")
 
     if credentials is not None:
+        login_id = os.environ.get("TOBBYINBOX_LOGIN_ID", DEFAULT_LOGIN_ID)
         valid_token = secrets.compare_digest(
             credentials.password.encode("utf-8"),
             access_token.encode("utf-8"),
         )
-        if credentials.username == "tobbyinbox" and valid_token:
+        if credentials.username == login_id and valid_token:
             return access_token
 
     raise HTTPException(

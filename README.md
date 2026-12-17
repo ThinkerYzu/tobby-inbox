@@ -122,12 +122,12 @@ Activate TobbyInbox's virtual environment and install the TabBraid binary from P
 
 ```sh
 . .venv/bin/activate
-python -m pip install --only-binary=tabbraid tabbraid==0.1.3
+python -m pip install --only-binary=tabbraid tabbraid==0.1.4
 ```
 
 To check the installation, run `command -v tabbraid`. If you installed from source, run `python -m pytest` in the checkout to include the TabBraid integration tests.
 
-You can also download the Linux wheel from the [TabBraid 0.1.3 release](https://github.com/ThinkerYzu/tabbraid/releases/tag/v0.1.3) and install it from the directory containing the file with `python -m pip install ./tabbraid-0.1.3-py3-none-manylinux_2_39_x86_64.whl`. See the [TabBraid host requirements](https://github.com/ThinkerYzu/tabbraid/blob/master/docs/build.md#build-a-viewer-wheel-for-uvx) for other platforms.
+You can also download the Linux wheel from the [TabBraid 0.1.4 release](https://github.com/ThinkerYzu/tabbraid/releases/tag/v0.1.4) and install it from the directory containing the file with `python -m pip install ./tabbraid-0.1.4-py3-none-manylinux_2_39_x86_64.whl`. See the [TabBraid host requirements](https://github.com/ThinkerYzu/tabbraid/blob/master/docs/build.md#build-a-viewer-wheel-for-uvx) for other platforms.
 
 The app finds `tabbraid` on PATH. To use a custom installation, set `TOBBYINBOX_TABBRAID` to its executable.
 

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.ThinkerYzu.TobbyInbox</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>TobbyInbox</name>
+  <summary>Personal assistant for messages and scheduled work</summary>
+  <description>
+    <p>Manage email follow-ups, shared to-dos, and personal reference material in a local web interface. Use TabBraid to browse pages and inspect scheduled results.</p>
+  </description>
+  <launchable type="desktop-id">io.github.ThinkerYzu.TobbyInbox.desktop</launchable>
+  <url type="homepage">https://github.com/ThinkerYzu/tobby-inbox</url>
+  <content_rating type="oars-1.1"/>
+</component>

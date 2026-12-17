@@ -8,7 +8,9 @@ TobbyInbox is an early prototype for local, single-user testing. The current ver
 
 ## Run locally
 
-For chat or scheduled prompts, [sign in to Claude Code](#sign-in-to-claude-code) before installing TobbyInbox.
+On x86-64 Linux, the [Flatpak](packaging/flatpak/README.md) bundles TobbyInbox and TabBraid and installs Claude Code on first launch.
+
+For chat or scheduled prompts with the Python package, [sign in to Claude Code](#sign-in-to-claude-code) before installing TobbyInbox.
 
 On a fresh Ubuntu 24.04 LTS or 26.04 LTS installation, install Python's virtual environment support and `curl` for the Claude Code installer:
 

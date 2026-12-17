@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=TobbyInbox
+Comment=Personal assistant for messages, follow-ups, and scheduled work
+Exec=tobbyinbox-flatpak
+Icon=io.github.ThinkerYzu.TobbyInbox
+Terminal=true
+Categories=Network;

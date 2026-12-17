@@ -1,0 +1,29 @@
+id: io.github.ThinkerYzu.TobbyInbox
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: tobbyinbox-flatpak
+finish-args:
+  - --share=network
+modules:
+  - name: tobbyinbox
+    buildsystem: simple
+    build-commands:
+      - python3 -m venv --without-pip /app/venv
+      - >-
+        python3 -m pip --python /app/venv/bin/python install
+        --no-index --find-links=. --only-binary=:all: tobbyinbox tabbraid
+      - install -Dm755 launcher.py /app/bin/tobbyinbox-flatpak
+      - install -Dm644 io.github.ThinkerYzu.TobbyInbox.desktop /app/share/applications/io.github.ThinkerYzu.TobbyInbox.desktop
+      - install -Dm644 io.github.ThinkerYzu.TobbyInbox.svg /app/share/icons/hicolor/scalable/apps/io.github.ThinkerYzu.TobbyInbox.svg
+      - install -Dm644 io.github.ThinkerYzu.TobbyInbox.metainfo.xml /app/share/metainfo/io.github.ThinkerYzu.TobbyInbox.metainfo.xml
+    sources:
+      - python-wheels.json
+      - type: file
+        path: launcher.py
+      - type: file
+        path: io.github.ThinkerYzu.TobbyInbox.desktop
+      - type: file
+        path: io.github.ThinkerYzu.TobbyInbox.svg
+      - type: file
+        path: io.github.ThinkerYzu.TobbyInbox.metainfo.xml

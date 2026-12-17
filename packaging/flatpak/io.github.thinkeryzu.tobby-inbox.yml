@@ -1,4 +1,4 @@
-# Local build example. See TESTING-GUIDE.md in the project documentation.
+# Local build example. Run with build.sh --flathub so the server entry point is staged.
 # The wheel list is specific to Freedesktop SDK 26.08 on x86-64.
 id: io.github.thinkeryzu.tobby-inbox
 runtime: org.freedesktop.Platform
@@ -41,7 +41,7 @@ modules:
         install -Dm644 "$app_id.metainfo.xml" "/app/share/metainfo/$app_id.metainfo.xml"
         install -Dm644 "$old_id.svg" "/app/share/icons/hicolor/scalable/apps/$app_id.svg"
     sources:
-      - packaging/flatpak/python-wheels-26.08.json
+      - python-wheels-26.08.json
       - type: archive
         url: https://files.pythonhosted.org/packages/18/5d/3bf57dcd21979b887f014ea83c24ae194cfcd12b9e0fda66b957c69d1fca/setuptools-80.9.0.tar.gz
         sha256: f36b47402ecde768dbfafc46e8e4207b4360c654f1f3bb84475f0a28628fb19c
@@ -71,14 +71,14 @@ modules:
         sha256: e6074e08526cee23c949e5136ad6e16dc4500a28dcddf1f6fa4ea25a740792bd
         dest: tobbyinbox
       - type: file
-        path: packaging/flatpak/agent-proxy-claude-config-dir.patch
+        path: agent-proxy-claude-config-dir.patch
       - type: file
-        path: packaging/flatpak/launcher.py
+        path: launcher.py
       - type: file
-        path: packaging/flatpak/io.github.ThinkerYzu.TobbyInbox.desktop
+        path: io.github.ThinkerYzu.TobbyInbox.desktop
       - type: file
-        path: packaging/flatpak/io.github.ThinkerYzu.TobbyInbox.metainfo.xml
+        path: io.github.ThinkerYzu.TobbyInbox.metainfo.xml
       - type: file
-        path: packaging/flatpak/io.github.ThinkerYzu.TobbyInbox.svg
+        path: io.github.ThinkerYzu.TobbyInbox.svg
       - type: file
-        path: src/tobbyinbox/__main__.py
+        path: __main__.py

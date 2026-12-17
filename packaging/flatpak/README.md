@@ -59,3 +59,11 @@ flatpak install --user flathub org.flatpak.Builder
 ```
 
 The script lints the manifest, builds it with Flathub’s Builder, and lints the resulting local repository under `build/flathub-check/`. Review the dependency sources and permissions against the submission rules before submitting. [Flathub build and lint instructions](https://docs.flathub.org/docs/for-app-authors/submission#build-and-install)
+
+The [local build example](io.github.thinkeryzu.tobby-inbox.yml) packages the released TobbyInbox source with pinned dependency wheels on x86-64. The script stages the checkout's server entry point alongside the manifest for the sandboxed build.
+
+```sh
+./packaging/flatpak/build.sh --flathub packaging/flatpak/io.github.thinkeryzu.tobby-inbox.yml
+```
+
+The example exports an installable repository. Repository lint reports missing screenshots, developer name, and release information in the current AppStream metadata.

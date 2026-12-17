@@ -61,8 +61,16 @@ if [[ "$option" == --flathub ]]; then
 
     manifest=$(realpath -e -- "$2")
     check_dir=$build_root/flathub-check/${manifest##*/}
-    flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest "$manifest"
     mkdir -p -- "$check_dir"
+    if [[ "$manifest" == "$script_dir/io.github.thinkeryzu.tobby-inbox.yml" ]]; then
+        # The sandbox requires local source files to be inside the manifest directory.
+        staged_manifest_dir=$(mktemp -d "$check_dir/.manifest-XXXXXXXX")
+        trap 'rm -rf -- "$staged_manifest_dir"' EXIT
+        cp -R -- "$script_dir/." "$staged_manifest_dir/"
+        cp -- "$source_root/src/tobbyinbox/__main__.py" "$staged_manifest_dir/"
+        manifest=$staged_manifest_dir/${manifest##*/}
+    fi
+    flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest "$manifest"
     flatpak run --cwd="$check_dir" --command=flathub-build org.flatpak.Builder \
         --disable-rofiles-fuse "$manifest"
     flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo "$check_dir/repo"

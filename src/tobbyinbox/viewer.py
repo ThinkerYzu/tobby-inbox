@@ -4,6 +4,8 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from functools import cache
+from importlib.metadata import PackageNotFoundError, distribution
 from ipaddress import IPv4Address
 import json
 import os
@@ -24,6 +26,16 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from tobbyinbox.browser import profile_path, tabbraid_command
+
+
+@cache
+def has_parent_transport() -> bool:
+    try:
+        package = distribution("tabbraid")
+        asset = package.locate_file("mini_runtime/bench/http-viewer/viewer.js")
+        return b"tabbraid-viewer:connect" in asset.read_bytes()
+    except (OSError, PackageNotFoundError):
+        return False
 
 
 class ProfileBusy(RuntimeError):
@@ -495,41 +507,45 @@ class ViewerGateway:
         ):
             await websocket.close(code=1008)
             return
-        url = session.upstream.replace("http://", "ws://", 1)
-        query = urlencode({"token": session.upstream_token})
-        try:
-            async with connect(
-                f"{url}/api/ws?{query}", origin=session.upstream, proxy=None, max_size=32 * 1024 * 1024
-            ) as upstream:
-                await websocket.accept()
+        await relay_viewer(websocket, session)
 
-                async def send_input() -> None:
-                    async for message in websocket.iter_text():
-                        if session.closed.is_set():
-                            return
-                        await upstream.send(message)
 
-                async def send_updates() -> None:
-                    async for message in upstream:
-                        if isinstance(message, str):
-                            await websocket.send_text(message)
-                        else:
-                            await websocket.send_bytes(message)
+async def relay_viewer(websocket: WebSocket, session: ViewerSession) -> None:
+    url = session.upstream.replace("http://", "ws://", 1)
+    query = urlencode({"token": session.upstream_token})
+    try:
+        async with connect(
+            f"{url}/api/ws?{query}", origin=session.upstream, proxy=None, max_size=32 * 1024 * 1024, close_timeout=1
+        ) as upstream:
+            await websocket.accept()
 
-                tasks = [
-                    asyncio.create_task(send_input()),
-                    asyncio.create_task(send_updates()),
-                    asyncio.create_task(session.closed.wait()),
-                ]
-                try:
-                    done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                    for task in done:
-                        task.result()
-                finally:
-                    for task in tasks:
-                        task.cancel()
-                    await asyncio.gather(*tasks, return_exceptions=True)
-        except (OSError, WebSocketException, WebSocketDisconnect):
-            pass
-        if websocket.client_state != WebSocketState.DISCONNECTED:
-            await websocket.close()
+            async def send_input() -> None:
+                async for message in websocket.iter_text():
+                    if session.closed.is_set():
+                        return
+                    await upstream.send(message)
+
+            async def send_updates() -> None:
+                async for message in upstream:
+                    if isinstance(message, str):
+                        await websocket.send_text(message)
+                    else:
+                        await websocket.send_bytes(message)
+
+            tasks = [
+                asyncio.create_task(send_input()),
+                asyncio.create_task(send_updates()),
+                asyncio.create_task(session.closed.wait()),
+            ]
+            try:
+                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    task.result()
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+    except (OSError, WebSocketException, WebSocketDisconnect):
+        pass
+    if websocket.client_state != WebSocketState.DISCONNECTED:
+        await websocket.close()

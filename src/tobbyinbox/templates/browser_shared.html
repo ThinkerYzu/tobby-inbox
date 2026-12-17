@@ -9,7 +9,7 @@
       <input type="hidden" name="lease" value="{{ lease }}">
       <button>Done</button>
     </form>
-    <iframe class="browser-viewer" src="{{ target }}" title="TabBraid browser"></iframe>
+    <iframe class="browser-viewer" {% if workspace_relay %}data-viewer-url="{{ target }}"{% else %}src="{{ target }}"{% endif %} title="TabBraid browser"></iframe>
   {% elif share %}
     <p>The assistant has control. Return to Chat to continue, or reopen the page.</p>
     {% if error %}<p role="alert">{{ error }}</p>{% endif %}

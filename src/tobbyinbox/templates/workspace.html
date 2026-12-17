@@ -7,6 +7,14 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon.png">
   <link rel="stylesheet" href="/static/workspace.css">
   <script src="/static/workspace.js" defer></script>
+  {% if active_tab == "chat" or workspace_relay %}
+    <link rel="stylesheet" href="/chat/static/r2d2box.css">
+    {% if workspace_relay %}<script src="/static/workspace-socket.js" defer></script>{% endif %}
+    <script src="/chat/static/vendor/marked.min.js" defer></script>
+    <script src="/chat/static/vendor/purify.min.js" defer></script>
+    <script src="/chat/static/r2d2box.js" defer></script>
+    <script src="/static/chat-sessions.js" defer></script>
+  {% endif %}
   {% block head %}{% endblock %}
 </head>
 <body{% if active_tab == "chat" %} class="chat-workspace"{% endif %}>

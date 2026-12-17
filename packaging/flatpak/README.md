@@ -115,6 +115,14 @@ flatpak install --user ./build/flatpak-artifacts/TobbyInbox-0.1.5-local-agents-x
 
 This mode packages the working trees of all three projects. The default build and `--from-source` use the pinned dependency wheels.
 
+To test TabBraid's parent transport before its next wheel release, supply a wheel that includes the parent relay.
+
+```sh
+./packaging/flatpak/build.sh --local-agents --tabbraid-wheel /path/to/tabbraid-WHEEL.whl
+```
+
+With that build, Firefox uses a shared WebSocket when switching between Chat and Browser in the same tab. TabBraid still loads page files and media over the viewer port.
+
 To update either Python package, run `python3 packaging/flatpak/resolve-wheels.py TOBBYINBOX_VERSION TABBRAID_VERSION` and save its output as `packaging/flatpak/python-wheels.json`. To update Claude Code, verify the vendor's signed release manifest and update the version and `linux-x64` SHA-256 in the launcher. [Claude Code binary verification](https://code.claude.com/docs/en/setup#binary-integrity-and-code-signing)
 
 The bundled agent-proxy 0.3.2 reads chat transcripts from the `CLAUDE_CONFIG_DIR` set by the launcher. The launcher uses Claude Code's `IS_DEMO` option to skip terminal onboarding in the hidden web chat session. [Claude Code environment variables](https://code.claude.com/docs/en/env-vars)

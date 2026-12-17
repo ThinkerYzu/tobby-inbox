@@ -7,7 +7,7 @@
     <form class="toolbar" method="post" action="/browser/finish">
       <button>Close browser</button>
     </form>
-    <iframe class="browser-viewer" src="{{ target }}" title="TabBraid browser"></iframe>
+    <iframe class="browser-viewer" {% if workspace_relay %}data-viewer-url="{{ target }}"{% else %}src="{{ target }}"{% endif %} title="TabBraid browser"></iframe>
   {% else %}
     {% if previous_share %}
       <form class="toolbar" method="post" action="{{ previous_share.url }}/reopen">

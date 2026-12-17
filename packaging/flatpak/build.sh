@@ -2,10 +2,11 @@
 set -euo pipefail
 
 usage() {
-    printf 'Usage: %s [--from-source | --local-agents | --flathub MANIFEST]\n' "$0"
+    printf 'Usage: %s [--from-source | --local-agents] [--tabbraid-wheel WHEEL] | [--flathub MANIFEST]\n' "$0"
     printf 'Build the pinned x86-64 Flatpak in build/flatpak-artifacts.\n'
     printf 'Use --from-source to package the checkout as a separate local bundle.\n'
     printf 'Use --local-agents to also include neighboring agent-proxy and r2d2box checkouts.\n'
+    printf 'Add --tabbraid-wheel to a local source build to use a supplied TabBraid wheel.\n'
     printf 'Use --flathub to lint and build a supplied submission manifest.\n'
 }
 
@@ -26,6 +27,11 @@ case "$#" in
         esac
         ;;
     2) [[ "$option" == --flathub ]] || invalid_usage ;;
+    3)
+        [[ ( "$option" == --from-source || "$option" == --local-agents ) &&
+           "$2" == --tabbraid-wheel && -f "$3" && "${3##*/}" == tabbraid-*.whl ]] || invalid_usage
+        required_commands+=(flatpak-builder uv python3)
+        ;;
     *) invalid_usage ;;
 esac
 
@@ -105,6 +111,11 @@ if [[ "$option" == --from-source || "$option" == --local-agents ]]; then
         done
         distributions+=(thinkeryzu_agent_proxy r2d2box)
         bundle_suffix=-local-agents
+    fi
+
+    if [[ "$#" == 3 ]]; then
+        cp -- "$3" "$manifest_dir/"
+        distributions+=(tabbraid)
     fi
 
     python3 - "$manifest_dir" "${distributions[@]}" <<'PY'

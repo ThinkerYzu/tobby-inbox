@@ -28,8 +28,10 @@ from tobbyinbox.scheduling import scheduler_lifespan
 from tobbyinbox.todos_web import todos_router
 from tobbyinbox.viewer import (
     ProfileBusy, SharedViewer, ViewerGateway, ViewerManager, ViewerOrigins, ViewerSession,
+    has_parent_transport, matches, relay_viewer,
 )
 from tobbyinbox.web_ui import UI_ROOT, templates
+from tobbyinbox.workspace_socket import PROTOCOL, workspace_socket
 
 auth = HTTPBasic(realm="TobbyInbox", auto_error=False)
 viewer = ViewerManager()
@@ -137,6 +139,20 @@ async def protected_chat(scope: Scope, receive: Receive, send: Send) -> None:
             )
         return
 
+    if websocket and connection.url.path == "/chat/ws" and PROTOCOL in scope.get("subprotocols", ()):
+        def viewer_channel(token: str):
+            session = viewer.current
+            if session is None or session.closed.is_set() or not matches(token, session.relay_token):
+                return None
+
+            async def relay(scope: Scope, receive: Receive, send: Send) -> None:
+                await relay_viewer(WebSocket(scope, receive, send), session)
+
+            return relay
+
+        await workspace_socket(scope, receive, send, chat.router, viewer_channel)
+        return
+
     await chat.router(scope, receive, send)
 
 
@@ -161,9 +177,14 @@ async def inbox(
     response = templates.TemplateResponse(
         request, "chat.html",
         {"chat_session": selected.session if selected else MAIN_SESSION,
-         "selected": selected, "chat_opening_prompt": CHAT_OPENING_PROMPT},
+         "selected": selected, "chat_opening_prompt": CHAT_OPENING_PROMPT,
+         "workspace_relay": has_parent_transport()},
         headers={"Cache-Control": "no-store"},
     )
+    return set_chat_ticket(response, request, access_token)
+
+
+def set_chat_ticket(response: HTMLResponse, request: Request, access_token: str) -> HTMLResponse:
     response.set_cookie(
         CHAT_COOKIE,
         chat_ticket(access_token),
@@ -202,13 +223,15 @@ async def browser(request: Request) -> HTMLResponse:
     if share:
         return shared_viewer_page(request, origins, share)
     session = viewer.current
-    return templates.TemplateResponse(
+    response = templates.TemplateResponse(
         request, "browser.html", {
             "target": viewer_url(origins, session) if session else None,
+            "workspace_relay": has_parent_transport(),
             "previous_share": next(reversed(viewer.shares.values()), None),
         },
         headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},
     )
+    return set_chat_ticket(response, request, os.environ["TOBBYINBOX_ACCESS_TOKEN"])
 
 
 @web_app.post("/browser/start", dependencies=[Depends(require_owner)])
@@ -238,7 +261,10 @@ async def finish_browser(request: Request) -> RedirectResponse:
 
 
 def viewer_url(origins: ViewerOrigins, session: ViewerSession) -> str:
-    return f"{origins.viewer}/?{urlencode({'token': session.relay_token})}"
+    query = {"token": session.relay_token}
+    if has_parent_transport():
+        query.update(transport="parent", parentOrigin=origins.app)
+    return f"{origins.viewer}/?{urlencode(query)}"
 
 
 @web_app.get("/browser/shared/{share_id}", dependencies=[Depends(require_owner)])
@@ -257,15 +283,17 @@ def shared_viewer_page(
     request: Request, origins: ViewerOrigins, share: SharedViewer, *, error: str | None = None,
 ) -> HTMLResponse:
     session = share.session
-    return templates.TemplateResponse(
+    response = templates.TemplateResponse(
         request, "browser_shared.html",
         {
+            "workspace_relay": has_parent_transport(),
             "share": share, "target": viewer_url(origins, session) if session else None,
             "lease": session.relay_token if session else None, "error": error,
         },
         status_code=409 if error else 200,
         headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},
     )
+    return set_chat_ticket(response, request, os.environ["TOBBYINBOX_ACCESS_TOKEN"])
 
 
 @web_app.post("/browser/shared/{share_id}/reopen", dependencies=[Depends(require_owner)])

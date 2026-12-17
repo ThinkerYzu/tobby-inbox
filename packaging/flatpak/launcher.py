@@ -118,6 +118,9 @@ def main() -> None:
     os.environ["TOBBYINBOX_ACCESS_TOKEN"] = token
     # Chat drives Claude through a hidden terminal, so its onboarding screen cannot be answered.
     os.environ.setdefault("IS_DEMO", "1")
+    # The chat PTY is outside GNU Screen. Inheriting its session marker can
+    # make Claude show a workspace-trust prompt in that hidden terminal.
+    os.environ.pop("STY", None)
     serve(parser, args, generated_token=generated_token)
 
 

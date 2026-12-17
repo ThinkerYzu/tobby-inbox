@@ -18,7 +18,7 @@ from starlette.websockets import WebSocket
 
 from tobbyinbox.browser import agent_config, state_path
 from tobbyinbox.chat_sessions import (
-    CHAT_TOPIC, MAIN_SESSION, SESSION_COOKIE, ChatHost, ChatTranscriptStore,
+    CHAT_OPENING_PROMPT, CHAT_TOPIC, MAIN_SESSION, SESSION_COOKIE, ChatHost, ChatTranscriptStore,
 )
 from tobbyinbox.library_web import library_router
 from tobbyinbox.schedule_web import schedule_router
@@ -50,9 +50,20 @@ async def chat_prompt(topic: str, session: str, text: str, context: object) -> s
     return text
 
 
+async def chat_opening(topic: str, session: str) -> str | None:
+    if topic != CHAT_TOPIC or viewer.reserved:
+        return None
+    try:
+        await chat.host.handoff_profile((topic, session), preserve_current=True)
+    except SubmitRejected:
+        return None
+    return CHAT_OPENING_PROMPT
+
+
 chat = R2D2Box(
     host=ChatHost(
-        chat_config, build_prompt=chat_prompt, store=ChatTranscriptStore(state_path() / "chat")
+        chat_config, build_prompt=chat_prompt, opening_prompt=chat_opening,
+        store=ChatTranscriptStore(state_path() / "chat"),
     )
 )
 
@@ -141,7 +152,8 @@ async def inbox(
         )
     response = templates.TemplateResponse(
         request, "chat.html",
-        {"chat_session": selected.session if selected else MAIN_SESSION, "selected": selected},
+        {"chat_session": selected.session if selected else MAIN_SESSION,
+         "selected": selected, "chat_opening_prompt": CHAT_OPENING_PROMPT},
         headers={"Cache-Control": "no-store"},
     )
     response.set_cookie(

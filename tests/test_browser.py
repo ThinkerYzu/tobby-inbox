@@ -71,7 +71,7 @@ async def test_chat_readiness_timeout_rejects_prompt_and_closes_proxy(tmp_path, 
 
 @pytest.mark.anyio
 async def test_profile_handoff_waits_for_idle_owner(tmp_path, monkeypatch):
-    main = SimpleNamespace(name="main", active=True, stop_process=AsyncMock())
+    main = SimpleNamespace(name="main", active=True, process_alive=True, stop_process=AsyncMock())
     other = SimpleNamespace(name="other", active=True, stop_process=AsyncMock())
     host = ChatHost(agent_config, build_prompt=None, store=ChatTranscriptStore(tmp_path))
     monkeypatch.setattr(host, "live_sessions", lambda topic: [main, other])
@@ -85,6 +85,10 @@ async def test_profile_handoff_waits_for_idle_owner(tmp_path, monkeypatch):
     main.stop_process.assert_not_awaited()
 
     main.active = False
+    with pytest.raises(SubmitRejected, match="profile"):
+        await host.handoff_profile(("inbox", "other"), preserve_current=True)
+    main.stop_process.assert_not_awaited()
+
     await host.handoff_profile(("inbox", "other"))
     main.stop_process.assert_awaited_once()
     other.stop_process.assert_not_awaited()

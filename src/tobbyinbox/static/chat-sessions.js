@@ -115,7 +115,19 @@
     }
   });
 
+  function hideOpeningPrompt() {
+    const firstPrompt = chatElement.querySelector(".r2d2-message-user .r2d2-content");
+    if (firstPrompt?.textContent === chatElement.dataset.openingPrompt) {
+      firstPrompt.parentElement.remove();
+    }
+  }
+
+  box.on("turn_prompt", ({ text }) => {
+    if (text === chatElement.dataset.openingPrompt) hideOpeningPrompt();
+  });
+
   box.on("attached", ({ session }) => {
+    hideOpeningPrompt();
     if (requestedSession && session !== requestedSession.session) return;
 
     const selected = requestedSession;

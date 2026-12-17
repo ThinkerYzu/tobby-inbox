@@ -12,6 +12,11 @@ CHAT_TOPIC = "inbox"
 MAIN_SESSION = "main"
 SESSION_COOKIE = "tobbyinbox_session"
 BROWSER_READY_TIMEOUT = 12
+CHAT_OPENING_PROMPT = (
+    "Open the user profile with library.open and welcome the user. If any essential profile "
+    "questions are unanswered, present the short questionnaire. Otherwise, briefly ask what "
+    "the user would like help with. Use only the profile read tool in this opening turn."
+)
 
 
 class ChatTranscriptStore(FileTranscriptStore):
@@ -49,8 +54,8 @@ class ChatTranscriptStore(FileTranscriptStore):
 class ChatHost(AgentHost):
     store: ChatTranscriptStore
 
-    def __init__(self, agent_config, *, build_prompt, store: ChatTranscriptStore) -> None:
-        super().__init__(agent_config, build_prompt=build_prompt, store=store)
+    def __init__(self, agent_config, *, build_prompt, store: ChatTranscriptStore, opening_prompt=None) -> None:
+        super().__init__(agent_config, build_prompt=build_prompt, store=store, opening_prompt=opening_prompt)
         self._profile_lock = asyncio.Lock()
         self._profile_owner: Session | None = None
 
@@ -79,7 +84,9 @@ class ChatHost(AgentHost):
             raise
         return proxy
 
-    async def handoff_profile(self, recipient: tuple[str, str] | None) -> None:
+    async def handoff_profile(
+        self, recipient: tuple[str, str] | None, *, preserve_current: bool = False,
+    ) -> None:
         """Yield the shared browser profile to a submitting chat or to sign-in."""
         async with self._profile_lock:
             target = None
@@ -95,7 +102,7 @@ class ChatHost(AgentHost):
             if owner is target:
                 return
             if owner is not None:
-                if owner.active:
+                if owner.active or (preserve_current and owner.process_alive):
                     raise SubmitRejected("A chat is using the browser profile. Let its turn finish.")
                 await owner.stop_process()
 

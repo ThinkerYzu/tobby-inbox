@@ -175,6 +175,8 @@ async def inbox(
 
 def browser_origins(request: Request, *, require_origin: bool = False) -> ViewerOrigins:
     origins = ViewerOrigins.configured()
+    if origins is not None:
+        origins = origins.for_connection(request.scope.get("server"))
     if origins is None:
         raise HTTPException(status_code=503, detail="Start the app with a viewer origin.")
     if str(request.base_url).rstrip("/") != origins.app or (

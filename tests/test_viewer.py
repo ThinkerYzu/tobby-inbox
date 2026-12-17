@@ -114,6 +114,33 @@ async def test_viewer_relay_maps_credentials_and_preserves_frame_policy(origins,
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("address", ["127.0.0.1", "192.168.1.25"])
+async def test_wildcard_viewer_uses_local_ip_and_rejects_wrong_host(address, origins, upstream, monkeypatch):
+    monkeypatch.setenv("TOBBYINBOX_APP_ORIGIN", "http://0.0.0.0:18080")
+    monkeypatch.setenv("TOBBYINBOX_VIEWER_ORIGIN", "http://0.0.0.0:18081")
+    app_origin = f"http://{address}:18080"
+    viewer_origin = f"http://{address}:18081"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=app_origin, auth=("tobbyinbox", "test-token"),
+    ) as client:
+        browser = await client.get("/browser")
+        assert browser.status_code == 200
+        assert f'{viewer_origin}/?token=relay' in browser.text
+        spoofed = await client.get("/browser", headers={"Host": "wrong.test:18080"})
+        assert spoofed.status_code == 400
+        assert (await client.get("/?token=relay", headers={"Host": f"{address}:18081"})).status_code == 400
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=viewer_origin,
+    ) as client:
+        assert (await client.get("/")).status_code == 403
+        shell = await client.get("/?token=relay")
+        assert shell.status_code == 200
+        assert f"frame-ancestors 'self' {app_origin}" in shell.headers["content-security-policy"]
+        assert (await client.get("/?token=relay", headers={"Origin": "http://wrong.test"})).status_code == 403
+
+
+@pytest.mark.anyio
 async def test_no_chat_can_use_profile_reserved_for_sign_in(upstream):
     with pytest.raises(SubmitRejected, match="profile is in use"):
         chat_config("inbox", "main")

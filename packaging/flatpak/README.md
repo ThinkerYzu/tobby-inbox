@@ -27,13 +27,13 @@ The launcher also accepts TobbyInbox's `--port`, `--viewer-port`, and `--schedul
 
 ### Access from another machine
 
-With a [bundle built from the current checkout](#build-the-bundle), use `--host 0.0.0.0` to listen on all IPv4 interfaces. Set `--advertise-host` to the server's private IP so the other machine can open both the web UI and the embedded viewer.
+With a [bundle built from the current checkout](#build-the-bundle), use `--host 0.0.0.0` to listen on all IPv4 interfaces.
 
 ```sh
-flatpak run io.github.ThinkerYzu.TobbyInbox --host 0.0.0.0 --advertise-host 192.168.1.10
+flatpak run io.github.ThinkerYzu.TobbyInbox --host 0.0.0.0
 ```
 
-Open the URL printed by the launcher on the other machine. Both ports must be reachable on the private network. TobbyInbox uses a single account and sends its Basic authentication credentials over HTTP. Use a trusted private network or an HTTPS reverse proxy.
+From the other machine, open the server's private IP and the printed app port, for example `http://192.168.1.10:8080/`. The viewer uses the same server IP on a separate port. Both ports must be reachable on the private network. Use `--advertise-host` if clients connect through an address that differs from the server's local IP. TobbyInbox uses a single account and sends its Basic authentication credentials over HTTP. Use a trusted private network or an HTTPS reverse proxy.
 
 ## Build the bundle
 

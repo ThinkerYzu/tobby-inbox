@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
+from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -26,6 +28,10 @@ from tobbyinbox.browser import profile_path, tabbraid_command
 
 class ProfileBusy(RuntimeError):
     """The profile is in use by a browser operation."""
+
+
+def _http_origin(host: str, port: int) -> str:
+    return f"http://{host}" if port == 80 else f"http://{host}:{port}"
 
 
 @dataclass(frozen=True)
@@ -53,6 +59,26 @@ class ViewerOrigins:
         if urlsplit(app).netloc == urlsplit(viewer).netloc:
             raise ValueError("The app and viewer must have distinct hosts or ports.")
         return cls(app, viewer)
+
+    @property
+    def uses_connection_host(self) -> bool:
+        return urlsplit(self.app).hostname == urlsplit(self.viewer).hostname == "0.0.0.0"
+
+    def for_connection(self, server: tuple[str, int] | None) -> "ViewerOrigins | None":
+        if not self.uses_connection_host:
+            return self
+        if server is None:
+            return None
+        host, port = server
+        app_port = urlsplit(self.app).port or 80
+        viewer_port = urlsplit(self.viewer).port or 80
+        try:
+            address = IPv4Address(host)
+        except ValueError:
+            return None
+        if address.is_unspecified or port not in (app_port, viewer_port):
+            return None
+        return ViewerOrigins(_http_origin(str(address), app_port), _http_origin(str(address), viewer_port))
 
 
 @dataclass(frozen=True)
@@ -329,12 +355,27 @@ class ViewerGateway:
         self.manager = manager
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
         origins = ViewerOrigins.configured()
-        if (
-            origins is None
-            or scope["type"] not in ("http", "websocket")
-            or dict(scope["headers"]).get(b"host", b"").decode() != urlsplit(origins.viewer).netloc
-        ):
+        headers = Headers(scope=scope)
+        if origins is not None and origins.uses_connection_host:
+            server = scope.get("server")
+            origins = origins.for_connection(server)
+            if (
+                server is None
+                or origins is None
+                or headers.getlist("host") != [urlsplit(_http_origin(*server)).netloc]
+            ):
+                if scope["type"] == "websocket":
+                    await WebSocket(scope, receive, send).close(code=1008)
+                else:
+                    await JSONResponse({"detail": "Host does not match the listener."}, status_code=400)(
+                        scope, receive, send,
+                    )
+                return
+        if origins is None or headers.get("host") != urlsplit(origins.viewer).netloc:
             await self.app(scope, receive, send)
             return
 

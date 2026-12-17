@@ -81,13 +81,13 @@ Open [the local app](http://127.0.0.1:8080/) and sign in as `tobbyinbox` with th
 
 Use `--login-id reviewer` or set `TOBBYINBOX_LOGIN_ID` to choose a different login ID. Paste the access token into the browser's password field.
 
-To connect from another machine on a trusted private network, run the current source build with both ports bound to all IPv4 interfaces. Substitute the server's private IP for `192.168.1.10` and open the URL printed by the launcher.
+To connect from another machine on a trusted private network, run the current source build with both ports bound to all IPv4 interfaces.
 
 ```sh
-python -m tobbyinbox --host 0.0.0.0 --advertise-host 192.168.1.10
+python -m tobbyinbox --host 0.0.0.0
 ```
 
-`--advertise-host` sets the address used by both the web UI and the embedded viewer. Both ports need to be reachable from the other machine.
+Open the app with the server's private IP and the printed app port, for example `http://192.168.1.10:8080/`. The viewer uses the same server IP on its separate port. Both ports need to be reachable. Use `--advertise-host` if clients connect through an address that differs from the server's local IP.
 
 In **Chat**, open **Sessions** to resume a conversation or choose **New session**. Each conversation has its own history. All chats use the same TabBraid profile and saved site sign-ins.
 

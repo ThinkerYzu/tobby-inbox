@@ -11,6 +11,7 @@ import uvicorn
 
 import tobbyinbox
 from tobbyinbox.scheduling import SCHEDULER_MODES
+from tobbyinbox.viewer import ViewerOrigins
 
 LOOPBACK = "127.0.0.1"
 
@@ -66,6 +67,13 @@ def serve(parser: argparse.ArgumentParser, args: argparse.Namespace, *, generate
         parser.error("--advertise-host must be a reachable IPv4 address. Use the server's private IP.")
     host = str(args.host)
     advertised_host = args.advertise_host or (LOOPBACK if args.host.is_unspecified else host)
+    # A Flatpak rebuilt from a published wheel can still have the older viewer.
+    infer_host = (
+        args.host.is_unspecified
+        and args.advertise_host is None
+        and hasattr(ViewerOrigins, "for_connection")
+    )
+    origin_host = host if infer_host else advertised_host
 
     endpoints = [("app", args.port, 8080), ("viewer", args.viewer_port, 8081)]
     with ExitStack() as stack:
@@ -82,18 +90,20 @@ def serve(parser: argparse.ArgumentParser, args: argparse.Namespace, *, generate
 
         app_port = sockets["app"].getsockname()[1]
         viewer_port = sockets["viewer"].getsockname()[1]
-        app_origin = f"http://{advertised_host}:{app_port}"
-        os.environ["TOBBYINBOX_APP_ORIGIN"] = app_origin
-        os.environ["TOBBYINBOX_VIEWER_ORIGIN"] = f"http://{advertised_host}:{viewer_port}"
+        os.environ["TOBBYINBOX_APP_ORIGIN"] = f"http://{origin_host}:{app_port}"
+        os.environ["TOBBYINBOX_VIEWER_ORIGIN"] = f"http://{origin_host}:{viewer_port}"
         os.environ["TOBBYINBOX_LOGIN_ID"] = args.login_id
         if args.scheduler is not None:
             os.environ["TOBBYINBOX_SCHEDULER"] = args.scheduler
         config = uvicorn.Config(
             "tobbyinbox.app:app", host=host, port=app_port,
-            ws="websockets-sansio", access_log=False, log_level="warning",
+            ws="websockets-sansio", proxy_headers=not infer_host, access_log=False, log_level="warning",
         )
+        app_origin = f"http://{advertised_host}:{app_port}"
         print(f"Open TobbyInbox at {app_origin}/ and sign in as {args.login_id}.", flush=True)
-        if args.host.is_unspecified and args.advertise_host is None:
+        if infer_host:
+            print(f"From another machine, open http://<server-ip>:{app_port}/.", flush=True)
+        elif args.host.is_unspecified and args.advertise_host is None:
             print("For remote browser access, set --advertise-host to this machine's IPv4 address.", flush=True)
         if generated_token is not None:
             print(f"Local access token: {generated_token}", flush=True)

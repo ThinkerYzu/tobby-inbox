@@ -25,8 +25,11 @@ def test_busy_defaults_use_distinct_free_ports(monkeypatch, capsys, host_options
         app_port, viewer_port = [listener.getsockname()[1] for listener in sockets]
         assert all(listener.getsockname()[0] == bind_host for listener in sockets)
         assert len({app_port, viewer_port, *occupied.values()}) == 4
-        assert os.environ["TOBBYINBOX_APP_ORIGIN"] == f"http://{advertised_host}:{app_port}"
-        assert os.environ["TOBBYINBOX_VIEWER_ORIGIN"] == f"http://{advertised_host}:{viewer_port}"
+        infer_host = bind_host == "0.0.0.0" and "--advertise-host" not in host_options
+        origin_host = bind_host if infer_host else advertised_host
+        assert os.environ["TOBBYINBOX_APP_ORIGIN"] == f"http://{origin_host}:{app_port}"
+        assert os.environ["TOBBYINBOX_VIEWER_ORIGIN"] == f"http://{origin_host}:{viewer_port}"
+        assert server.config.proxy_headers is not infer_host
         assert os.environ["TOBBYINBOX_LOGIN_ID"] == "reviewer"
         output = capsys.readouterr().out
         assert f"http://{advertised_host}:{app_port}/" in output

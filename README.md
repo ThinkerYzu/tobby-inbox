@@ -8,7 +8,22 @@ TobbyInbox is an early prototype for local, single-user testing. The current ver
 
 ## Run locally
 
-On x86-64 Linux, the [Flatpak](packaging/flatpak/README.md) bundles TobbyInbox and TabBraid and installs Claude Code on first launch.
+### Quick start with Flatpak
+
+On x86-64 Linux, install Flatpak with your system package manager and [download the TobbyInbox 0.1.5 Flatpak](https://github.com/ThinkerYzu/tobby-inbox/releases/download/v0.1.5/TobbyInbox-0.1.5-x86_64.flatpak). Run these commands from the directory containing the download.
+
+```sh
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user flathub org.freedesktop.Platform//25.08
+flatpak install --user ./TobbyInbox-0.1.5-x86_64.flatpak
+flatpak run io.github.ThinkerYzu.TobbyInbox
+```
+
+On first launch, TobbyInbox downloads and verifies Claude Code. Follow the terminal prompt to sign in to Claude, then open the local URL printed in the terminal. Sign in to TobbyInbox as `tobbyinbox` and use the printed access token as the password.
+
+See the [Flatpak guide](packaging/flatpak/README.md) to set your own login ID and access token.
+
+## Run with Python
 
 For chat or scheduled prompts with the Python package, [sign in to Claude Code](#sign-in-to-claude-code) before installing TobbyInbox.
 

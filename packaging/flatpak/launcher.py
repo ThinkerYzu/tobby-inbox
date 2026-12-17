@@ -13,6 +13,8 @@ import sys
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 
+from tobbyinbox_server import add_server_arguments, serve
+
 
 CLAUDE_VERSION = "2.1.345"
 # Linux x86-64 checksum from Anthropic's signed 2.1.345 release manifest.
@@ -50,12 +52,12 @@ def install_claude(directory: Path) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__,
-        epilog="TobbyInbox also accepts --port, --viewer-port, and --scheduler.",
         allow_abbrev=False,
     )
     parser.add_argument("--access-token", help="Use this token for the local web UI")
     parser.add_argument("--sign-in", action="store_true", help="Start Claude Code sign-in")
-    args, server_args = parser.parse_known_args()
+    add_server_arguments(parser)
+    args = parser.parse_args()
 
     token = args.access_token
     if token is None:
@@ -83,11 +85,11 @@ def main() -> None:
             if login.returncode:
                 print("Claude Code sign-in did not complete. Use --sign-in to try again.", file=sys.stderr)
 
+    generated_token = None
     if token is None:
-        token = secrets.token_urlsafe(32)
-        print(f"Local access token: {token}", flush=True)
+        token = generated_token = secrets.token_urlsafe(32)
     os.environ["TOBBYINBOX_ACCESS_TOKEN"] = token
-    os.execv(sys.executable, [sys.executable, "-m", "tobbyinbox", *server_args])
+    serve(parser, args, generated_token=generated_token)
 
 
 if __name__ == "__main__":

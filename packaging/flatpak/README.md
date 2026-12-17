@@ -13,7 +13,7 @@ flatpak install --user ./TobbyInbox-0.1.0-x86_64.flatpak
 flatpak run io.github.ThinkerYzu.TobbyInbox
 ```
 
-Follow the Claude Code sign-in prompt. Open `http://127.0.0.1:8080/` and sign in as `tobbyinbox` with the token printed in the terminal. Each launch without a supplied token generates a new one. You can provide your own token as an argument or with `TOBBYINBOX_ACCESS_TOKEN`. The argument takes precedence.
+Follow the Claude Code sign-in prompt. Open the URL printed in the terminal and sign in as `tobbyinbox`. TobbyInbox prefers port 8080 for the app and 8081 for the viewer. It picks a free port when either default is occupied. Each launch without a supplied token generates and prints a new one. You can provide your own token as an argument or with `TOBBYINBOX_ACCESS_TOKEN`. The argument takes precedence.
 
 ```sh
 flatpak run io.github.ThinkerYzu.TobbyInbox --access-token 'your-token'

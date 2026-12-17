@@ -26,10 +26,6 @@ modules:
         --no-index --no-build-isolation --find-links=wheels
         ./ai-crontab ./r2d2box ./agent-proxy ./tobbyinbox tabbraid==0.1.4
       - python3 -m pip --python /app/venv/bin/python check
-      - >-
-        patch --batch -p1
-        -d "$(/app/venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
-        -i "$PWD/agent-proxy-claude-config-dir.patch"
       - install -Dm755 launcher.py /app/bin/tobbyinbox-flatpak
       - install -Dm644 __main__.py /app/bin/tobbyinbox_server.py
       - |
@@ -63,15 +59,13 @@ modules:
         sha256: bda20156ca4c3e3845d0de9c17572277e54494573e5ef3ea9854298ed590731a
         dest: r2d2box
       - type: archive
-        url: https://files.pythonhosted.org/packages/d8/9c/7a2f6a9c5e664b20abb0cabc661fbe21883ffbb341f3c2279699ec9716f1/thinkeryzu_agent_proxy-0.3.1.tar.gz
-        sha256: 1885bdfe1b1551b7252fe51b8da9cef78c4ddb41cbd107487fe23884fd4d0a17
+        url: https://files.pythonhosted.org/packages/13/2c/f8275284918e860dc1c09fd5b32b19ddc554c2d4e416b1df5dbacc293356/thinkeryzu_agent_proxy-0.3.2.tar.gz
+        sha256: fa4fdeb972c5d7f979518b26eef11a6334e60ba26f3e2e0f8d7bdc52593de036
         dest: agent-proxy
       - type: archive
         url: https://files.pythonhosted.org/packages/f1/9f/6d7f7ecce2119846e6e5efa05ca08225b7588cce34010fcfd6af3d1f51c0/tobbyinbox-0.1.0.tar.gz
         sha256: e6074e08526cee23c949e5136ad6e16dc4500a28dcddf1f6fa4ea25a740792bd
         dest: tobbyinbox
-      - type: file
-        path: agent-proxy-claude-config-dir.patch
       - type: file
         path: launcher.py
       - type: file

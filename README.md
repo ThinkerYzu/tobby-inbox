@@ -145,13 +145,11 @@ TobbyInbox allows one active handoff at a time. After you click **Done**, the as
 
 ## Reuse a browser script
 
-When a web query repeats or you tell the assistant it will recur, it checks for a matching saved script. For a new operation, the assistant can save the reusable steps after the first successful run when it already knows they will be needed again. Otherwise it looks for signs of repetition in the conversation. In another chat, it can run the same script with fresh inputs against the same site origin. A local test origin includes its port.
+When a web query repeats or you tell the assistant it will recur, it checks for a matching saved script. For a new operation, the assistant can save the reusable steps after the first successful run when it already knows they will be needed again. Otherwise it looks for signs of repetition in the conversation. In another chat, it can run the same script with fresh inputs against the same site origin. The origin includes the scheme, host, and port.
 
 The assistant discovers saved scripts with `scripts.list`, inspects revisions with `scripts.get`, saves steps with `scripts.save`, and invokes them with `scripts.run`.
 
 The registry is stored as `scripts.sqlite3` under the app's state directory. A script records its service origin, read or write operation, description, input schema, expected output, and JavaScript function. The script receives inputs as JSON data. Each invocation resolves the current TabBraid document before running, and the browser returns the outcome and operation ID. Saved scripts should use the browser profile's signed-in state and keep credential values out of code and results.
-
-Run the tests with TabBraid installed and the environment activated to include the real MCP test. It saves a script in one TabBraid process, changes the fixture, and reuses the same revision in a new process.
 
 ## Schedule work
 

@@ -4,7 +4,6 @@
   <section class="chat-panel" aria-label="Chat">
     <div class="chat-panel-header">
       <span id="current-session" class="current-session" role="status">{{ (selected.preview or "Session " ~ chat_session) if selected else "Main" }}</span>
-      <span id="chat-connection" class="chat-connection" role="status">Connecting to Chat…</span>
       <button id="open-sessions" type="button" aria-haspopup="dialog" disabled>Sessions</button>
     </div>
     <div id="chat" data-session="{{ chat_session }}" data-opening-prompt="{{ chat_opening_prompt }}"></div>

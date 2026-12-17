@@ -274,12 +274,6 @@ body {
   white-space: nowrap;
 }
 
-.chat-connection {
-  margin-inline-start: auto;
-  color: var(--muted);
-  font-size: .85rem;
-}
-
 .chat-panel #chat {
   border: 0;
   border-radius: 0 0 .6rem .6rem;

@@ -8,7 +8,6 @@
     const chatElement = document.getElementById("chat");
     const sessionStatus = document.getElementById("current-session");
     const openButton = document.getElementById("open-sessions");
-    const connectionStatus = document.getElementById("chat-connection");
     const dialog = document.getElementById("sessions-dialog");
     const list = document.getElementById("sessions-list");
     const status = document.getElementById("sessions-status");
@@ -43,6 +42,7 @@
       if (session === active) return;
 
       requestedSession = { session, title: titleOf(session, preview) };
+      openButton.disabled = true;
       sessionStatus.textContent = "Switching session…";
       box.attach(topic, session);
     }
@@ -134,11 +134,6 @@
       if (text === chatElement.dataset.openingPrompt) hideOpeningPrompt();
     });
 
-    box.on("disconnected", () => {
-      connectionStatus.textContent = "Reconnecting to Chat…";
-      connectionStatus.hidden = false;
-    });
-
     box.on("attached", ({ session }) => {
       hideOpeningPrompt();
       if (requestedSession && session !== requestedSession.session) return;
@@ -147,14 +142,13 @@
       if (selected || active !== session) sessionStatus.textContent = selected?.title || titleOf(session);
       requestedSession = null;
       active = session;
-      connectionStatus.hidden = true;
+      openButton.disabled = false;
 
       const secure = location.protocol === "https:" ? "; Secure" : "";
       document.cookie = "tobbyinbox_session=" + encodeURIComponent(session) +
         "; Path=/; Max-Age=31536000; SameSite=Strict" + secure;
       if (selected && document.activeElement === document.body) openButton.focus();
     });
-    openButton.disabled = false;
   }
   window.addEventListener("tobbyinbox:before-navigate", () => {
     cleanup?.();

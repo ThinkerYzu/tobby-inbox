@@ -37,15 +37,23 @@ def test_tabbraid_keeps_existing_main_profile_for_every_chat(tmp_path, monkeypat
 
 
 
-def test_opencode_browser_configuration_keeps_the_shared_profile(tmp_path, monkeypatch):
+@pytest.mark.parametrize("hosted", [False, True])
+def test_opencode_browser_configuration_keeps_the_shared_profile(tmp_path, monkeypatch, hosted):
     monkeypatch.setenv("TOBBYINBOX_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("TOBBYINBOX_AGENT", "opencode")
-    monkeypatch.setenv("TOBBYINBOX_OPENCODE_MODEL", "provider/model")
+    monkeypatch.delenv("TOBBYINBOX_OPENCODE_ALLOW_HOSTED", raising=False)
+    model = "local-model"
+    provider_flag = "--opencode-local-only"
+    if hosted:
+        monkeypatch.setenv("TOBBYINBOX_OPENCODE_ALLOW_HOSTED", "1")
+        model = "provider/model"
+        provider_flag = "--opencode-allow-hosted"
+    monkeypatch.setenv("TOBBYINBOX_OPENCODE_MODEL", model)
     socket = tmp_path / "view.sock"
 
     config = agent_config("inbox", "main", viewer_socket=socket)
     assert config.agent == "opencode"
-    assert config.extra_args == ["--no-opencode-automations", "--model", "provider/model"]
+    assert config.extra_args == ["--no-opencode-automations", provider_flag, "--model", model]
     settings = json.loads((config.cwd / "opencode.json").read_text())
     assert settings["permission"] == {"*": "deny", "tabbraid_*": "allow"}
     server = settings["mcp"]["servers"]["tabbraid"]

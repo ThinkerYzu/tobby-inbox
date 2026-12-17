@@ -31,23 +31,34 @@ def anyio_backend():
 
 
 
-def test_scheduled_prompt_recovers_flatpak_backend_from_state(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "mode, expected_model",
+    [({}, None), ({"opencode_local_model": "local-model"}, "local-model"),
+     ({"opencode_allow_hosted": True}, "provider/model")],
+)
+def test_scheduled_prompt_recovers_flatpak_backend_from_state(tmp_path, monkeypatch, mode, expected_model):
     for name in ("XDG_CONFIG_HOME", "AGENTPROXY_OPENCODE_BIN", "TOBBYINBOX_OPENCODE_MODEL",
-                 "OPENCODE_DISABLE_AUTOUPDATE"):
+                 "OPENCODE_DISABLE_AUTOUPDATE", "TOBBYINBOX_OPENCODE_ALLOW_HOSTED",
+                 "AGENTPROXY_OPENCODE_LOCAL_URL"):
         monkeypatch.setenv(name, "")
-        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name)
     assert flatpak_backend(tmp_path) == ("claude", None)
 
     opencode = str(tmp_path / "bin" / "opencode")
     private_config = str(tmp_path / "config")
+    url = "http://127.0.0.1:12345/v1"
     (tmp_path / "agent-backend.json").write_text(json.dumps({
         "agent": "opencode", "opencode_model": "provider/model",
         "xdg": {"XDG_CONFIG_HOME": private_config}, "executable": opencode,
+        "opencode_local_url": url, **mode,
     }))
     assert flatpak_backend(tmp_path) == ("opencode", opencode)
     assert os.environ["XDG_CONFIG_HOME"] == private_config
     assert os.environ["AGENTPROXY_OPENCODE_BIN"] == opencode
-    assert os.environ["TOBBYINBOX_OPENCODE_MODEL"] == "provider/model"
+    assert os.environ.get("TOBBYINBOX_OPENCODE_MODEL") == expected_model
+    hosted = mode.get("opencode_allow_hosted")
+    assert os.environ["TOBBYINBOX_OPENCODE_ALLOW_HOSTED"] == ("1" if hosted else "0")
+    assert os.environ.get("AGENTPROXY_OPENCODE_LOCAL_URL") == (None if hosted else url)
 
 
 @pytest.mark.anyio

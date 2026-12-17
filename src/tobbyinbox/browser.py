@@ -131,7 +131,11 @@ def agent_config(topic: str, session: str, *, viewer_socket: Path | None = None)
 
 
 def opencode_args() -> list[str]:
-    args = ["--no-opencode-automations"]
+    provider_mode = (
+        "--opencode-allow-hosted" if os.environ.get("TOBBYINBOX_OPENCODE_ALLOW_HOSTED") == "1"
+        else "--opencode-local-only"
+    )
+    args = ["--no-opencode-automations", provider_mode]
     if model := os.environ.get("TOBBYINBOX_OPENCODE_MODEL"):
         args.extend(("--model", model))
     return args

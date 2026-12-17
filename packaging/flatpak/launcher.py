@@ -85,9 +85,24 @@ def choose_agent(available: tuple[str, ...]) -> str:
         print("Enter 1 for Claude Code or 2 for OpenCode.")
 
 
-def valid_model(model: str) -> bool:
-    provider, _, name = model.partition("/")
-    return bool(provider and name) and not any(character.isspace() for character in model)
+def valid_model(model: str, *, hosted: bool = False) -> bool:
+    if not model or any(character.isspace() for character in model):
+        return False
+    if hosted:
+        provider, _, name = model.partition("/")
+        return bool(provider and name)
+    return True
+
+
+def choose_local_model(model: str | None) -> str:
+    print("OpenCode uses a local model. For Ollama, run 'ollama list' on the host to see installed models.")
+    while True:
+        reply = input(f"Local model name [{model or 'required'}]: ").strip()
+        if not reply and model:
+            return model
+        if valid_model(reply):
+            return reply
+        print("Enter the name of a locally installed model.")
 
 
 def setup_opencode(
@@ -110,7 +125,7 @@ def setup_opencode(
                 subprocess.run([*command, "models"], check=False)
             elif reply == "-":
                 return None
-            elif valid_model(reply):
+            elif valid_model(reply, hosted=True):
                 return reply
             else:
                 print("Enter an OpenCode model in provider/model format.")
@@ -204,7 +219,7 @@ def main() -> None:
     parser.add_argument("--agent", choices=("claude", "opencode"), help="Select and remember an agent backend")
     parser.add_argument("--configure-agent", action="store_true", help="Run setup for the selected backend")
     parser.add_argument("--sign-in", action="store_true", help="Start sign-in for the selected backend")
-    parser.add_argument("--model", help="Remember an OpenCode provider/model")
+    parser.add_argument("--model", help="Remember an OpenCode local model or a provider/model in hosted mode")
     add_server_arguments(parser)
     args = parser.parse_args()
 
@@ -230,30 +245,50 @@ def main() -> None:
         agent = args.agent or previous or choose_agent(available)
         if agent not in available:
             parser.error(f"Backend {agent!r} is unavailable in this bundle. Use --agent claude or build with --local-agents.")
-        if args.model is not None and (agent != "opencode" or not valid_model(args.model)):
-            parser.error("--model requires OpenCode and a provider/model value.")
+        if args.model is not None and agent != "opencode":
+            parser.error("--model requires OpenCode.")
         if (args.configure_agent or args.sign_in) and not interactive:
             parser.error("--configure-agent and --sign-in require an interactive terminal.")
 
-        model = args.model or saved.get("opencode_model")
-        if model is not None and (not isinstance(model, str) or not valid_model(model)):
-            raise ValueError(f"Invalid saved OpenCode model in {preferences}. Set --agent opencode --model provider/model.")
+        hosted = os.environ.get("TOBBYINBOX_OPENCODE_ALLOW_HOSTED") == "1"
+        hosted_model = saved.get("opencode_model")
+        local_model = saved.get("opencode_local_model")
+        local_url = os.environ.get("AGENTPROXY_OPENCODE_LOCAL_URL")
+        model = None
         configure = interactive and (args.configure_agent or previous != agent)
         if agent == "opencode":
+            model = args.model
+            if model is None:
+                model = hosted_model if hosted else local_model
+            if model is not None and (not isinstance(model, str) or not valid_model(model, hosted=hosted)):
+                format_hint = "provider/model" if hosted else "a local model name"
+                parser.error(f"--model requires {format_hint}.")
+            if not hosted:
+                if args.sign_in:
+                    parser.error("OpenCode sign-in requires the manual hosted-provider opt-in.")
+                if args.model is None and interactive and (configure or model is None):
+                    model = choose_local_model(model)
+                if model is None:
+                    parser.error("Select a local OpenCode model with --model MODEL or launch in a terminal.")
+                local_model = model
             executable = install_opencode(data / "opencode-cli")
             os.environ["AGENTPROXY_OPENCODE_BIN"] = str(executable)
             os.environ["OPENCODE_DISABLE_AUTOUPDATE"] = "true"
-            model = setup_opencode(
-                executable, model, configure=configure, choose_model=configure and args.model is None,
-                sign_in=args.sign_in,
-            )
+            if hosted:
+                model = hosted_model = setup_opencode(
+                    executable, model, configure=configure, choose_model=configure and args.model is None,
+                    sign_in=args.sign_in,
+                )
         else:
             executable = setup_claude(data, sign_in=args.sign_in or args.configure_agent, interactive=interactive)
         # ai-crontab starts workers with a reduced environment. Record the sandbox
         # locations needed to reuse the selected backend and its private credentials.
         settings = {
             "agent": agent if interactive or args.agent or previous else None,
-            "opencode_model": model,
+            "opencode_model": hosted_model,
+            "opencode_local_model": local_model,
+            "opencode_allow_hosted": agent == "opencode" and hosted,
+            "opencode_local_url": local_url,
             "xdg": {
                 name: os.environ[name]
                 for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME")

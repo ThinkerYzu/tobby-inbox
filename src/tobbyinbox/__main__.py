@@ -3,9 +3,11 @@
 import argparse
 from contextlib import ExitStack
 import errno
+from importlib.util import find_spec
 from ipaddress import IPv4Address
 import os
 import socket
+import sqlite3
 
 import uvicorn
 
@@ -41,9 +43,28 @@ def add_server_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--port", type=int, help="App port (prefers 8080 when omitted)")
     parser.add_argument("--viewer-port", type=int, help="Viewer port (prefers 8081 when omitted)")
     parser.add_argument(
+        "--reset-personal-data", action="store_true",
+        help="Clear profiles, conversations, to-dos, schedules, results and notifications, then exit",
+    )
+    parser.add_argument(
         "--scheduler", choices=SCHEDULER_MODES,
         help="Tick automatically with bundled ai-crontab or let an external scheduler tick.",
     )
+
+
+def handle_personal_data_reset(parser: argparse.ArgumentParser, args: argparse.Namespace) -> bool:
+    if not args.reset_personal_data:
+        return False
+    if find_spec("tobbyinbox.personal_data") is None:
+        parser.error("Reset requires a bundle built from the current TobbyInbox source.")
+    from tobbyinbox.personal_data import reset_personal_data
+
+    try:
+        reset_personal_data()
+    except (OSError, ValueError, sqlite3.Error) as error:
+        parser.exit(1, f"Could not reset personal data: {error}\n")
+    print("Reset the browser and user profiles, conversations, to-dos, scheduled tasks, results and notifications.")
+    return True
 
 
 def listen(port: int, host: str = LOOPBACK) -> socket.socket:
@@ -113,7 +134,9 @@ def serve(parser: argparse.ArgumentParser, args: argparse.Namespace, *, generate
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     add_server_arguments(parser)
-    serve(parser, parser.parse_args())
+    args = parser.parse_args()
+    if not handle_personal_data_reset(parser, args):
+        serve(parser, args)
 
 
 if __name__ == "__main__":

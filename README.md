@@ -25,6 +25,8 @@ On first launch, TobbyInbox downloads and verifies Claude Code. Follow the termi
 
 See the [Flatpak guide](packaging/flatpak/README.md) to set your own login ID and access token or build a local bundle with Claude Code and OpenCode.
 
+To start with a clean browser profile, questionnaire, and inbox data, see [Reset personal data](packaging/flatpak/README.md#reset-personal-data).
+
 ## Run with Python
 
 For chat or scheduled prompts with the Python package, [sign in to Claude Code](#sign-in-to-claude-code) before installing TobbyInbox.

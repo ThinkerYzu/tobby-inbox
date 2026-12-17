@@ -64,6 +64,16 @@ Set `allow_hosted` back to `false` and restart to resume local-only mode. These 
 
 TobbyInbox limits OpenCode's tools to TabBraid in chat and ai-crontab in scheduled prompts.
 
+### Reset personal data
+
+Close TobbyInbox and let scheduled runs finish. This command clears the shared TabBraid profile and website sign-ins, restores the blank user questionnaire, and deletes TobbyInbox conversations, to-dos, scheduled tasks, run results, and notifications. It preserves agent configuration and sign-in, scheduler settings, saved browser scripts, and other library documents. Agent-native logs follow their own retention settings.
+
+```sh
+flatpak run io.github.ThinkerYzu.TobbyInbox --reset-personal-data
+```
+
+The command performs the reset and exits. For a Python installation, use `python -m tobbyinbox --reset-personal-data` with the same state directory you normally use.
+
 ### Access from another machine
 
 With a [bundle built from the current checkout](#build-the-bundle), use `--host 0.0.0.0` to listen on all IPv4 interfaces.

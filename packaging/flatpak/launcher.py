@@ -17,7 +17,7 @@ import tarfile
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from urllib.request import urlopen
 
-from tobbyinbox_server import add_server_arguments, serve
+from tobbyinbox_server import add_server_arguments, handle_personal_data_reset, serve
 
 
 CLAUDE_VERSION = "2.1.345"
@@ -241,6 +241,10 @@ def main() -> None:
     parser.add_argument("--model", help="Remember an OpenCode local model or a provider/model in hosted mode")
     add_server_arguments(parser)
     args = parser.parse_args()
+    data = Path(os.environ["XDG_DATA_HOME"])
+    os.environ.setdefault("TOBBYINBOX_STATE_DIR", str(data / "tobbyinbox"))
+    if handle_personal_data_reset(parser, args):
+        return
 
     token = args.access_token
     if token is None:
@@ -248,8 +252,6 @@ def main() -> None:
     if token is not None and (not token or not token.isascii() or not token.isprintable()):
         parser.error("The access token must be nonempty and contain only printable ASCII characters.")
 
-    data = Path(os.environ["XDG_DATA_HOME"])
-    os.environ.setdefault("TOBBYINBOX_STATE_DIR", str(data / "tobbyinbox"))
     preferences = Path(os.environ["TOBBYINBOX_STATE_DIR"]).resolve() / "agent-backend.json"
     interactive = sys.stdin.isatty()
     available = ("claude", "opencode") if supports_opencode() else ("claude",)

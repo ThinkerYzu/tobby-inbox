@@ -22,6 +22,7 @@ from tobbyinbox.chat_sessions import (
     CHAT_OPENING_PROMPT, CHAT_TOPIC, MAIN_SESSION, SESSION_COOKIE, ChatHost, ChatTranscriptStore,
 )
 from tobbyinbox.library_web import library_router
+from tobbyinbox.personal_data import state_lease
 from tobbyinbox.schedule_web import schedule_router
 from tobbyinbox.scheduling import scheduler_lifespan
 from tobbyinbox.todos_web import todos_router
@@ -71,11 +72,12 @@ chat = R2D2Box(
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
-    async with viewer.accept_shares(), chat.lifespan(application), scheduler_lifespan():
-        try:
-            yield
-        finally:
-            await viewer.close()
+    with state_lease(state_path()):
+        async with viewer.accept_shares(), chat.lifespan(application), scheduler_lifespan():
+            try:
+                yield
+            finally:
+                await viewer.close()
 
 
 web_app = FastAPI(title="TobbyInbox", openapi_url=None, lifespan=lifespan)

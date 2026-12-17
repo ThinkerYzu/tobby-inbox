@@ -128,17 +128,24 @@ class Library:
                     atomic_write(path, text)
             profile = self.root / USER_PROFILE
             if not profile.exists() and not profile.is_symlink():
-                body = "# User profile\n\n" + "\n\n".join(
-                    f"## {question}\n\nUnanswered." for question in PROFILE_QUESTIONS
-                )
-                self._save(
-                    USER_PROFILE, "User profile",
-                    "Basic information and preferences confirmed by the owner.",
-                    "What basic information and preferences should the assistant remember?",
-                    body,
-                )
+                self._reset_user_profile()
             elif not (self.root / MAP).exists():
                 self._write_map()
+
+    def reset_user_profile(self) -> None:
+        with self._editing():
+            self._reset_user_profile()
+
+    def _reset_user_profile(self) -> None:
+        body = "# User profile\n\n" + "\n\n".join(
+            f"## {question}\n\nUnanswered." for question in PROFILE_QUESTIONS
+        )
+        self._save(
+            USER_PROFILE, "User profile",
+            "Basic information and preferences confirmed by the owner.",
+            "What basic information and preferences should the assistant remember?",
+            body,
+        )
 
     @contextmanager
     def _editing(self):

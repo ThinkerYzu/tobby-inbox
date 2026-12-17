@@ -214,3 +214,43 @@ async def test_done_releases_viewer_and_link_reopens_live_runtime(origins, upstr
         finally:
             writer.close()
             await writer.wait_closed()
+
+
+@pytest.mark.anyio
+async def test_close_browser_returns_to_chat_before_cleanup(origins, upstream, monkeypatch):
+    from tobbyinbox.app import chat
+
+    started, finish = asyncio.Event(), asyncio.Event()
+    handed_off = asyncio.Event()
+    session = viewer.current
+
+    async def slow_close():
+        started.set()
+        await finish.wait()
+        viewer._session = None
+
+    async def handoff(_recipient):
+        handed_off.set()
+
+    monkeypatch.setattr(viewer, "close", slow_close)
+    monkeypatch.setattr(chat.host, "handoff_profile", handoff)
+    prompting = None
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=APP_ORIGIN,
+        auth=("tobbyinbox", "test-token"),
+    ) as client:
+        try:
+            async with asyncio.timeout(1):
+                response = await client.post("/browser/finish", headers={"Origin": APP_ORIGIN})
+                assert response.status_code == 303 and response.headers["location"] == "/"
+                await started.wait()
+                assert viewer.reserved and session.closed.is_set()
+                assert (await client.get("/")).status_code == 200
+            prompting = asyncio.create_task(chat_prompt("inbox", "main", "Hello", None))
+            await asyncio.sleep(0)
+            assert not prompting.done() and not handed_off.is_set()
+        finally:
+            finish.set()
+            await viewer.wait_for_close()
+        assert await prompting == "Hello"
+        assert handed_off.is_set() and not viewer.reserved

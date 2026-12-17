@@ -49,13 +49,17 @@ def chat_config(topic: str, session: str) -> AgentConfig:
 
 
 async def chat_prompt(topic: str, session: str, text: str, context: object) -> str:
+    await viewer.wait_for_close()
     require_chat_profile()
     await chat.host.handoff_profile((topic, session))
     return text
 
 
 async def chat_opening(topic: str, session: str) -> str | None:
-    if topic != CHAT_TOPIC or viewer.reserved:
+    if topic != CHAT_TOPIC:
+        return None
+    await viewer.wait_for_close()
+    if viewer.reserved:
         return None
     try:
         await chat.host.handoff_profile((topic, session), preserve_current=True)
@@ -79,6 +83,7 @@ async def lifespan(application: FastAPI):
             try:
                 yield
             finally:
+                await viewer.wait_for_close()
                 await viewer.close()
 
 
@@ -225,7 +230,7 @@ async def browser(request: Request) -> HTMLResponse:
     session = viewer.current
     response = templates.TemplateResponse(
         request, "browser.html", {
-            "target": viewer_url(origins, session) if session else None,
+            "target": viewer_url(origins, session) if session and not session.closed.is_set() else None,
             "workspace_relay": has_parent_transport(),
             "previous_share": next(reversed(viewer.shares.values()), None),
         },
@@ -256,7 +261,7 @@ async def start_browser(request: Request, url: Annotated[str, Form()]) -> Redire
 @web_app.post("/browser/finish", dependencies=[Depends(require_owner)])
 async def finish_browser(request: Request) -> RedirectResponse:
     browser_origins(request, require_origin=True)
-    await viewer.close()
+    viewer.request_close()
     return RedirectResponse("/", status_code=303)
 
 

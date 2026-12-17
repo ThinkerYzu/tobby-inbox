@@ -8,6 +8,7 @@ from functools import cache
 from importlib.metadata import PackageNotFoundError, distribution
 from ipaddress import IPv4Address
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -27,6 +28,8 @@ from websockets.exceptions import WebSocketException
 
 from tobbyinbox.browser import profile_path, tabbraid_command
 
+
+logger = logging.getLogger(__name__)
 
 @cache
 def has_parent_transport() -> bool:
@@ -127,6 +130,7 @@ class ViewerManager:
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
         self._starting = False
+        self._closing: asyncio.Task[None] | None = None
         self._session: ViewerSession | None = None
         self._monitor: asyncio.Task[None] | None = None
         self.shared: SharedViewer | None = None
@@ -143,7 +147,7 @@ class ViewerManager:
 
     @property
     def reserved(self) -> bool:
-        return self._starting or self.current is not None
+        return self._starting or self._closing is not None or self.current is not None
 
     @asynccontextmanager
     async def accept_shares(self):
@@ -245,9 +249,29 @@ class ViewerManager:
         if self.shared is share:
             self.shared = None
 
+    def request_close(self) -> None:
+        if self._closing is not None:
+            return
+        if self._session:
+            self._session.closed.set()
+        self._closing = asyncio.create_task(self._close_requested())
+
+    async def _close_requested(self) -> None:
+        try:
+            await self.close()
+        except Exception:
+            logger.exception("Could not close the TabBraid viewer.")
+        finally:
+            self._closing = None
+
+    async def wait_for_close(self) -> None:
+        if self._closing is not None:
+            await asyncio.shield(self._closing)
+
     async def start(
         self, url: str, release_chat: Callable[[], Awaitable[None]]
     ) -> None:
+        await self.wait_for_close()
         async with self._lock:
             if self.current:
                 raise ProfileBusy("The browser is already open.")

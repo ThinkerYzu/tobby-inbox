@@ -6,7 +6,7 @@ from typing import Annotated
 from ai_crontab import core, model
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from tobbyinbox import scheduling as jobs
 from tobbyinbox.browser import profile_path
@@ -24,6 +24,11 @@ class TaskForm(BaseModel):
     url: str = ""
     arguments: str = "{}"
     notify: bool = False
+
+    @field_validator("revision", mode="before")
+    @classmethod
+    def blank_revision_is_latest(cls, revision: str | int | None) -> str | int | None:
+        return None if revision == "" else revision
 
     @classmethod
     def from_task(cls, task: model.Task) -> "TaskForm":

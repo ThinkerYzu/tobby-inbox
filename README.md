@@ -46,10 +46,10 @@ python -m pip install --only-binary=tobbyinbox tobbyinbox
 
 The `--only-binary=tobbyinbox` flag makes pip use a wheel for TobbyInbox. Pip also installs the scheduler and the other Python dependencies. [TobbyInbox on PyPI](https://pypi.org/project/tobbyinbox/)
 
-To install version 0.1.0 directly from GitHub, run this command in the same virtual environment. [GitHub release files](https://github.com/ThinkerYzu/tobby-inbox/releases/tag/v0.1.0)
+To install version 0.1.5 directly from GitHub, run this command in the same virtual environment. [GitHub release files](https://github.com/ThinkerYzu/tobby-inbox/releases/tag/v0.1.5)
 
 ```sh
-python -m pip install https://github.com/ThinkerYzu/tobby-inbox/releases/download/v0.1.0/tobbyinbox-0.1.0-py3-none-any.whl
+python -m pip install https://github.com/ThinkerYzu/tobby-inbox/releases/download/v0.1.5/tobbyinbox-0.1.5-py3-none-any.whl
 ```
 
 For browser support, follow [Install TabBraid](#install-browser-and-chat-support).
@@ -64,7 +64,7 @@ python -m tobbyinbox
 
 Open [the local app](http://127.0.0.1:8080/) and sign in as `tobbyinbox` with the token printed in your terminal. The development launcher serves the main app on port 8080 and the embedded viewer on port 8081, both on loopback. Use `--port` and `--viewer-port` to change the ports.
 
-When running from the current checkout, use `--login-id reviewer` or set `TOBBYINBOX_LOGIN_ID` to choose a different login ID. Paste the access token into the browser's password field.
+Use `--login-id reviewer` or set `TOBBYINBOX_LOGIN_ID` to choose a different login ID. Paste the access token into the browser's password field.
 
 In **Chat**, open **Sessions** to resume a conversation or choose **New session**. Each conversation has its own history. All chats use the same TabBraid profile and saved site sign-ins.
 

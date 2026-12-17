@@ -15,17 +15,19 @@ import yaml
 SUBJECT = "personal-information"
 MAP = f"{SUBJECT}/README.md"
 USER_PROFILE = f"{SUBJECT}/user-profile.md"
-PROFILE_QUESTIONS = (
+PROFILE_ESSENTIAL_QUESTIONS = (
     "What would you most like me to help you with?",
+    "What name should I use for you?",
+    "What is your primary email address?",
+    "What time zone should I use for dates and reminders?",
+)
+PROFILE_QUESTIONS = PROFILE_ESSENTIAL_QUESTIONS + (
     "Which responsibilities, projects, or follow-ups should I track?",
     "When would you like me to remind you or check in?",
     "What kinds of help should I offer only when you ask?",
-    "What name should I use for you?",
     "How should I address you in messages?",
-    "What is your primary email address?",
     "Which email service should I use by default?",
     "What city or region are you based in?",
-    "What time zone should I use for dates and reminders?",
     "What language should I use by default?",
     "How do you prefer dates and times to be written?",
     "What are your usual working days and hours?",

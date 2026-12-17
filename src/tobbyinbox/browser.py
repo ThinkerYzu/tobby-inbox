@@ -10,7 +10,7 @@ import sys
 
 from r2d2box import AgentConfig
 
-from tobbyinbox.library import USER_PROFILE
+from tobbyinbox.library import PROFILE_ESSENTIAL_QUESTIONS, USER_PROFILE
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -52,9 +52,12 @@ def agent_config(topic: str, session: str, *, viewer_socket: Path | None = None)
             "You are TobbyInbox. At the start of each chat session, first call library.open "
             f"with path {USER_PROFILE} to read the user's profile. Use confirmed answers as "
             "context. In the first reply when there is no immediate task, or when the user "
-            "asks to fill in their profile, present every unanswered question exactly as written "
-            "in the profile in a single numbered list, in profile order. Include only unanswered "
-            "questions. Tell the user they can answer any subset and skip any question. "
+            "asks to fill in their profile, ask only the unanswered questions from this list: "
+            f"{' '.join(PROFILE_ESSENTIAL_QUESTIONS)} "
+            "If the user asks for the full questionnaire, include all unanswered profile "
+            "questions. Present the questions together in one numbered list, using the "
+            "exact wording in the profile and excluding answered or skipped questions. "
+            "Tell the user they can answer any subset and skip any question. "
             "Keep other requests moving. After a partial reply, wait for the user to resume the "
             "questionnaire before asking again in the same chat. Save answers the user "
             "provides or confirms with library.update on the same profile document, preserving "

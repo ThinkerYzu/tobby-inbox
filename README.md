@@ -176,7 +176,7 @@ Open **Library**, then choose **Personal Information** to browse the question-to
 
 The library lives under `library/` in the app's state directory. It starts with a root map and maintenance guide and one subject directory, `personal-information/`. When the assistant files or updates a document, TobbyInbox updates the subject map.
 
-**User profile** starts as a questionnaire in Personal Information. It covers what you want help with, when you want the assistant to check in, and basic personal details. The assistant reads it at the start of a chat session and asks the unanswered questions in a single list when you start onboarding or ask to fill in your profile. You can answer any subset, skip questions, or return to the rest later.
+**User profile** starts as a questionnaire in Personal Information. The assistant reads it at the start of a chat session. The short questionnaire asks what you want help with, your preferred name, your email address, and your time zone. Ask for the full questionnaire to see the optional questions as well. You can answer any subset, skip questions, or return to the rest later.
 
 ## Release a version
 

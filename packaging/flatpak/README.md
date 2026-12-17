@@ -1,6 +1,6 @@
 # TobbyInbox Flatpak
 
-The x86-64 Linux bundle contains TobbyInbox 0.1.0, TabBraid 0.1.4, and the ai-crontab scheduler. On first launch it downloads and verifies the Claude Code binary. Run it from a terminal to sign in to Claude Code and see the local UI token.
+The x86-64 Linux bundle contains TobbyInbox 0.1.5, TabBraid 0.1.4, and the ai-crontab scheduler. On first launch it downloads and verifies the Claude Code binary. Run it from a terminal to sign in to Claude Code and see the local UI token.
 
 ## Install and run
 
@@ -9,7 +9,7 @@ With Flatpak installed, run these commands from the directory containing the bun
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 flatpak install --user flathub org.freedesktop.Platform//25.08
-flatpak install --user ./TobbyInbox-0.1.0-x86_64.flatpak
+flatpak install --user ./TobbyInbox-0.1.5-x86_64.flatpak
 flatpak run io.github.ThinkerYzu.TobbyInbox
 ```
 
@@ -19,7 +19,7 @@ Follow the Claude Code sign-in prompt. Open the URL printed in the terminal and 
 flatpak run io.github.ThinkerYzu.TobbyInbox --access-token 'your-token'
 ```
 
-With a bundle built from the current checkout, set a custom login ID using `--login-id reviewer` or `TOBBYINBOX_LOGIN_ID`. The option takes precedence over the environment variable. The published 0.1.0 app uses the default ID.
+Set a custom login ID using `--login-id reviewer` or `TOBBYINBOX_LOGIN_ID`. The option takes precedence over the environment variable.
 
 At launch, TobbyInbox checks the Claude CLI for a missing or expired sign-in. In a terminal it prompts you to sign in again when needed. On a noninteractive launch it shows how to sign in and starts the local UI. Use `--sign-in` to renew manually.
 

@@ -35,7 +35,7 @@ modules:
         sed "s/$old_id/$app_id/g" "$old_id.metainfo.xml" > "$app_id.metainfo.xml"
         install -Dm644 "$app_id.desktop" "/app/share/applications/$app_id.desktop"
         install -Dm644 "$app_id.metainfo.xml" "/app/share/metainfo/$app_id.metainfo.xml"
-        install -Dm644 "$old_id.svg" "/app/share/icons/hicolor/scalable/apps/$app_id.svg"
+        install -Dm644 tobbyinbox-icon.png "/app/share/icons/hicolor/512x512/apps/$app_id.png"
     sources:
       - python-wheels-26.08.json
       - type: archive
@@ -72,4 +72,4 @@ modules:
       - type: file
         path: io.github.ThinkerYzu.TobbyInbox.metainfo.xml
       - type: file
-        path: io.github.ThinkerYzu.TobbyInbox.svg
+        path: tobbyinbox-icon.png

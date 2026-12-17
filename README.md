@@ -1,3 +1,5 @@
+<img src="packaging/flatpak/tobbyinbox-icon.png" width="96" height="96" alt="An elf holding a sealed envelope">
+
 # TobbyInbox
 
 TobbyInbox is a personal assistant for messages, follow-ups, and scheduled work.

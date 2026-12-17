@@ -2,6 +2,8 @@
 
 The x86-64 Linux bundle contains TobbyInbox 0.1.5, TabBraid 0.1.4, and the ai-crontab scheduler. On first launch it downloads and verifies the Claude Code binary. Run it from a terminal to sign in to Claude Code and see the local UI token.
 
+The desktop icon is an original elf-and-envelope illustration generated with OpenAI ImageGen. The PNG is installed under the app ID so the desktop entry and AppStream catalog use the same artwork.
+
 ## Install and run
 
 With Flatpak installed, run these commands from the directory containing the bundle. The Flatpak runtime comes from Flathub.

@@ -1,3 +1,6 @@
+from hashlib import sha256
+import re
+
 import httpx
 import pytest
 from r2d2box import Turn
@@ -75,8 +78,17 @@ async def test_owner_can_open_inbox(client, monkeypatch):
     assert "<h1>TobbyInbox</h1>" in response.text
     assert '<a href="/" aria-current="page">Chat' in response.text
     assert '<a href="/browser">Browser' in response.text
-    assert (await client.get("/static/workspace.css")).status_code == 200
-    assert (await client.get("/static/workspace.js")).status_code == 200
+    assets = re.findall(r'(?:href|src)="(/(?:chat/)?static/[^"]+)"', response.text)
+    assert {url.split("?")[0] for url in assets} >= {
+        "/static/workspace.css",
+        "/static/workspace.js",
+        "/static/chat-sessions.js",
+        "/chat/static/r2d2box.js",
+    }
+    for url in assets:
+        asset = await client.get(url)
+        assert asset.status_code == 200
+        assert url.endswith("?v=" + sha256(asset.content).hexdigest()[:16])
 
 
 @pytest.mark.anyio

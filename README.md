@@ -106,16 +106,6 @@ python -m pip install -e '.[test]'
 python -m pytest
 ```
 
-## Local message fixture
-
-In another terminal, serve the synthetic inbox from the repository root:
-
-```sh
-python3 -m http.server --bind 127.0.0.1 --directory tests/fixtures/mail 8090
-```
-
-Open [the fixture inbox](http://127.0.0.1:8090/). It serves a message list with three linked detail pages. **Room booking for Thursday** asks the recipient to confirm by Wednesday at noon. The maintenance notice and payment receipt are informational.
-
 ## Try the follow-up workflow
 
 <a id="install-browser-and-chat-support"></a>
@@ -139,9 +129,17 @@ To check the installation, run `command -v tabbraid`. If you installed from sour
 
 You can also download the Linux wheel from the [TabBraid 0.1.3 release](https://github.com/ThinkerYzu/tabbraid/releases/tag/v0.1.3) and install it from the directory containing the file with `python -m pip install ./tabbraid-0.1.3-py3-none-manylinux_2_39_x86_64.whl`. See the [TabBraid host requirements](https://github.com/ThinkerYzu/tabbraid/blob/master/docs/build.md#build-a-viewer-wheel-for-uvx) for other platforms.
 
+<a id="local-message-fixture"></a>
+
 ### Run the fixture workflow
 
-Start the app and the fixture servers as above. In the app's chat, submit:
+Start TobbyInbox. In a second terminal, run the following command from the repository root to serve the synthetic inbox.
+
+```sh
+python3 -m http.server --bind 127.0.0.1 --directory tests/fixtures/mail 8090
+```
+
+In **Chat**, send this prompt.
 
 > Using TabBraid, open http://127.0.0.1:8090/. Find the email that needs follow-up. Open its detail page and tell me the subject, the requested action, and the deadline.
 

@@ -2,25 +2,31 @@
 set -euo pipefail
 
 usage() {
-    printf 'Usage: %s [--from-source]\n' "$0"
+    printf 'Usage: %s [--from-source | --flathub MANIFEST]\n' "$0"
     printf 'Build the pinned x86-64 Flatpak in build/flatpak-artifacts.\n'
     printf 'Use --from-source to package the checkout as a separate local bundle.\n'
+    printf 'Use --flathub to lint and build a supplied submission manifest.\n'
+}
+
+invalid_usage() {
+    usage >&2
+    exit 2
 }
 
 option=${1:-}
-if (( $# > 1 )) || [[ -n "$option" && "$option" != --from-source && "$option" != -h && "$option" != --help ]]; then
-    usage >&2
-    exit 2
-fi
-if [[ "$option" == -h || "$option" == --help ]]; then
-    usage
-    exit 0
-fi
-
-required_commands=(flatpak flatpak-builder flock)
-if [[ "$option" == --from-source ]]; then
-    required_commands+=(uv python3)
-fi
+required_commands=(flatpak flock)
+case "$#" in
+    0) required_commands+=(flatpak-builder) ;;
+    1)
+        case "$option" in
+            --from-source) required_commands+=(flatpak-builder uv python3) ;;
+            -h|--help) usage; exit 0 ;;
+            *) invalid_usage ;;
+        esac
+        ;;
+    2) [[ "$option" == --flathub ]] || invalid_usage ;;
+    *) invalid_usage ;;
+esac
 
 for command in "${required_commands[@]}"; do
     if ! command -v "$command" >/dev/null; then
@@ -39,10 +45,32 @@ app_id=io.github.ThinkerYzu.TobbyInbox
 arch=x86_64
 runtime_repo=https://dl.flathub.org/repo/flathub.flatpakrepo
 
-mkdir -p -- "$artifact_dir"
+mkdir -p -- "$build_root"
 exec 9>"$build_root/flatpak-build.lock"
 flock 9
 
+if [[ "$option" == --flathub ]]; then
+    if [[ ! -f "$2" || ! -r "$2" ]]; then
+        printf 'Cannot read the Flathub manifest: %s\n' "$2" >&2
+        exit 2
+    fi
+    if ! flatpak info org.flatpak.Builder >/dev/null 2>&1; then
+        printf 'Install Flathub Builder first: flatpak install --user flathub org.flatpak.Builder\n' >&2
+        exit 1
+    fi
+
+    manifest=$(realpath -e -- "$2")
+    check_dir=$build_root/flathub-check/${manifest##*/}
+    flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest "$manifest"
+    mkdir -p -- "$check_dir"
+    flatpak run --cwd="$check_dir" --command=flathub-build org.flatpak.Builder \
+        --disable-rofiles-fuse "$manifest"
+    flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo "$check_dir/repo"
+    printf 'Flathub checks passed. Local repository: %s\n' "$check_dir/repo"
+    exit 0
+fi
+
+mkdir -p -- "$artifact_dir"
 bundle_tmp=$(mktemp -d "$artifact_dir/.bundle-XXXXXXXX")
 trap 'rm -rf -- "$bundle_tmp"' EXIT
 manifest_dir=$script_dir

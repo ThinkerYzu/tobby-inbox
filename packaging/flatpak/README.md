@@ -48,3 +48,14 @@ This writes `build/flatpak-artifacts/TobbyInbox-<version>-local-x86_64.flatpak`.
 To update either Python package, run `python3 packaging/flatpak/resolve-wheels.py TOBBYINBOX_VERSION TABBRAID_VERSION` and save its output as `packaging/flatpak/python-wheels.json`. To update Claude Code, verify the vendor's signed release manifest and update the version and `linux-x64` SHA-256 in the launcher. [Claude Code binary verification](https://code.claude.com/docs/en/setup#binary-integrity-and-code-signing)
 
 The build patches the bundled agent-proxy to look for chat transcripts under `CLAUDE_CONFIG_DIR`. When updating agent-proxy, check whether its release already honors that setting. The launcher uses Claude Code's `IS_DEMO` option to skip terminal onboarding in the hidden web chat session. [Claude Code environment variables](https://code.claude.com/docs/en/env-vars)
+
+## Check a Flathub build
+
+Use the Flathub mode with a human-authored submission manifest that pins the app and bundled dependencies to buildable sources. The manifest supplies the build recipe. [Flathub submission requirements](https://docs.flathub.org/docs/for-app-authors/requirements)
+
+```sh
+flatpak install --user flathub org.flatpak.Builder
+./packaging/flatpak/build.sh --flathub /path/to/your/submission.yml
+```
+
+The script lints the manifest, builds it with Flathub’s Builder, and lints the resulting local repository under `build/flathub-check/`. Review the dependency sources and permissions against the submission rules before submitting. [Flathub build and lint instructions](https://docs.flathub.org/docs/for-app-authors/submission#build-and-install)

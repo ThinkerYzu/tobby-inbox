@@ -97,6 +97,8 @@ def flatpak_backend(state: Path) -> tuple[str, str | None]:
             os.environ.pop("TOBBYINBOX_OPENCODE_MODEL", None)
         if not hosted and (url := settings.get("opencode_local_url")):
             os.environ["AGENTPROXY_OPENCODE_LOCAL_URL"] = url
+        else:
+            os.environ.pop("AGENTPROXY_OPENCODE_LOCAL_URL", None)
         return "opencode", executable
     os.environ["CLAUDE_CONFIG_DIR"] = str(Path(os.environ["XDG_CONFIG_HOME"]) / "claude-code")
     os.environ["DISABLE_AUTOUPDATER"] = "1"

@@ -39,19 +39,28 @@ flatpak run io.github.ThinkerYzu.TobbyInbox --agent claude
 
 OpenCode uses an HTTP loopback model endpoint. The default is `http://127.0.0.1:11434/v1`, Ollama's OpenAI-compatible endpoint. Start a local model server on the host and enter the name of an installed model when prompted. Use `ollama list` to see installed Ollama models. Set `OLLAMA_NO_CLOUD=1` on the Ollama server or disable cloud features in its server configuration to prevent Ollama itself from forwarding requests. [Ollama API compatibility](https://docs.ollama.com/api/openai-compatibility) · [Ollama cloud settings](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)
 
-Pass the model name directly for noninteractive setup. For another local OpenAI-compatible server, pass `--env=AGENTPROXY_OPENCODE_LOCAL_URL=http://127.0.0.1:PORT/v1` to `flatpak run` before the app ID.
+TobbyInbox stores the OpenCode settings in `~/.var/app/io.github.ThinkerYzu.TobbyInbox/config/tobbyinbox/opencode.json`. The file is created during OpenCode setup. You can also create or edit it directly and restart the app.
 
-```sh
-flatpak run io.github.ThinkerYzu.TobbyInbox --agent opencode --model YOUR_LOCAL_MODEL
+```json
+{
+  "allow_hosted": false,
+  "local_model": "YOUR_LOCAL_MODEL",
+  "local_url": "http://127.0.0.1:11434/v1",
+  "hosted_model": null
+}
 ```
+
+`local_url` can point to another HTTP loopback server. Use `--configure-agent` or `--model MODEL` if you prefer to set the active model in the launcher.
 
 #### Enable a hosted OpenCode provider manually
 
-To allow hosted providers for a single launch, set `TOBBYINBOX_OPENCODE_ALLOW_HOSTED=1` explicitly. Use OpenCode's sign-in flow or configure the provider under `~/.var/app/io.github.ThinkerYzu.TobbyInbox/config/opencode/`. Use `--model provider/model` to select a model directly, or `--configure-agent` to choose one during setup. Run without the override to return to the saved local model. The mode applies to chat and scheduled prompts. [OpenCode providers](https://opencode.ai/docs/providers/)
+Set `"allow_hosted": true` in TobbyInbox's OpenCode settings file. Set `hosted_model` to a model ID in `provider/model` format or leave it `null` to use the native OpenCode model selection. Define providers and native defaults in `~/.var/app/io.github.ThinkerYzu.TobbyInbox/config/opencode/opencode.json`. To sign in from a terminal, run the following command after enabling hosted access. [OpenCode providers](https://opencode.ai/docs/providers/)
 
 ```sh
-flatpak run --env=TOBBYINBOX_OPENCODE_ALLOW_HOSTED=1 io.github.ThinkerYzu.TobbyInbox --agent opencode --sign-in
+flatpak run io.github.ThinkerYzu.TobbyInbox --agent opencode --sign-in
 ```
+
+Set `allow_hosted` back to `false` and restart to resume local-only mode. These settings apply to chat and scheduled prompts.
 
 TobbyInbox limits OpenCode's tools to TabBraid in chat and ai-crontab in scheduled prompts.
 

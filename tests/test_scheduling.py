@@ -43,6 +43,7 @@ def test_scheduled_prompt_recovers_flatpak_backend_from_state(tmp_path, monkeypa
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)
     assert flatpak_backend(tmp_path) == ("claude", None)
+    monkeypatch.setenv("AGENTPROXY_OPENCODE_LOCAL_URL", "http://127.0.0.1:1/v1")
 
     opencode = str(tmp_path / "bin" / "opencode")
     private_config = str(tmp_path / "config")

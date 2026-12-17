@@ -132,7 +132,26 @@ def setup_opencode(
     return model
 
 
-def save_agent(path: Path, settings: dict) -> None:
+def load_opencode_settings(path: Path, saved: dict) -> tuple[dict, bool]:
+    try:
+        settings = json.loads(path.read_text())
+    except FileNotFoundError:
+        return {
+            "allow_hosted": False,
+            "local_model": saved.get("opencode_local_model"),
+            "local_url": saved.get("opencode_local_url"),
+            "hosted_model": saved.get("opencode_model"),
+        }, True
+    if not isinstance(settings, dict) or type(settings.get("allow_hosted", False)) is not bool:
+        raise ValueError(f"{path} must contain a JSON object with a boolean allow_hosted setting.")
+    for key in ("local_model", "local_url", "hosted_model"):
+        value = settings.get(key)
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            raise ValueError(f"{key} in {path} must be a nonempty string or null.")
+    return settings, False
+
+
+def save_settings(path: Path, settings: dict) -> None:
     path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
         temporary = Path(output.name)
@@ -250,13 +269,19 @@ def main() -> None:
         if (args.configure_agent or args.sign_in) and not interactive:
             parser.error("--configure-agent and --sign-in require an interactive terminal.")
 
-        hosted = os.environ.get("TOBBYINBOX_OPENCODE_ALLOW_HOSTED") == "1"
+        hosted = False
         hosted_model = saved.get("opencode_model")
         local_model = saved.get("opencode_local_model")
-        local_url = os.environ.get("AGENTPROXY_OPENCODE_LOCAL_URL")
+        local_url = saved.get("opencode_local_url")
         model = None
         configure = interactive and (args.configure_agent or previous != agent)
         if agent == "opencode":
+            config_path = Path(os.environ["XDG_CONFIG_HOME"]) / "tobbyinbox" / "opencode.json"
+            opencode_settings, needs_save = load_opencode_settings(config_path, saved)
+            hosted = opencode_settings.get("allow_hosted", False)
+            local_url = opencode_settings.get("local_url")
+            local_model = opencode_settings.get("local_model")
+            hosted_model = opencode_settings.get("hosted_model")
             model = args.model
             if model is None:
                 model = hosted_model if hosted else local_model
@@ -265,7 +290,7 @@ def main() -> None:
                 parser.error(f"--model requires {format_hint}.")
             if not hosted:
                 if args.sign_in:
-                    parser.error("OpenCode sign-in requires the manual hosted-provider opt-in.")
+                    parser.error(f"Set allow_hosted to true in {config_path} to sign in to a hosted provider.")
                 if args.model is None and interactive and (configure or model is None):
                     model = choose_local_model(model)
                 if model is None:
@@ -279,6 +304,10 @@ def main() -> None:
                     executable, model, configure=configure, choose_model=configure and args.model is None,
                     sign_in=args.sign_in,
                 )
+            model_key = "hosted_model" if hosted else "local_model"
+            if needs_save or opencode_settings.get(model_key) != model:
+                opencode_settings[model_key] = model
+                save_settings(config_path, opencode_settings)
         else:
             executable = setup_claude(data, sign_in=args.sign_in or args.configure_agent, interactive=interactive)
         # ai-crontab starts workers with a reduced environment. Record the sandbox
@@ -297,12 +326,17 @@ def main() -> None:
             "executable": str(executable),
         }
         if settings != saved:
-            save_agent(preferences, settings)
+            save_settings(preferences, settings)
     except (OSError, ValueError, EOFError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Could not configure the agent backend: {error}\n")
 
     print(f"Agent backend: {'OpenCode' if agent == 'opencode' else 'Claude Code'}", flush=True)
     os.environ["TOBBYINBOX_AGENT"] = agent
+    os.environ["TOBBYINBOX_OPENCODE_ALLOW_HOSTED"] = "1" if hosted else "0"
+    if agent == "opencode" and not hosted and local_url:
+        os.environ["AGENTPROXY_OPENCODE_LOCAL_URL"] = local_url
+    else:
+        os.environ.pop("AGENTPROXY_OPENCODE_LOCAL_URL", None)
     if model and agent == "opencode":
         os.environ["TOBBYINBOX_OPENCODE_MODEL"] = model
     else:

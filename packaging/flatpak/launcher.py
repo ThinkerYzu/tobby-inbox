@@ -2,8 +2,10 @@
 """Provision Claude Code and launch TobbyInbox inside Flatpak."""
 
 import argparse
+from datetime import UTC, datetime
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import secrets
@@ -49,6 +51,28 @@ def install_claude(directory: Path) -> Path:
     return launcher
 
 
+def claude_sign_in_reason(claude: Path) -> str | None:
+    try:
+        result = subprocess.run(
+            [claude, "auth", "status"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10,
+        )
+        status = json.loads(result.stdout)
+        if not isinstance(status, dict) or not isinstance(status.get("loggedIn"), bool):
+            raise ValueError("Invalid Claude authentication status")
+        if result.returncode != int(not status["loggedIn"]):
+            raise ValueError("Unexpected Claude authentication exit code")
+        if not status["loggedIn"]:
+            return "Claude Code is signed out."
+        expiry = status.get("loginExpiresAt")
+        if status.get("authMethod") == "claude.ai" and expiry is not None:
+            expires_at = datetime.fromisoformat(expiry)
+            if expires_at <= datetime.now(UTC):
+                return "Claude Code sign-in has expired."
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError):
+        print("Could not check Claude Code sign-in. Use --sign-in to renew it manually.", file=sys.stderr)
+    return None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -78,12 +102,15 @@ def main() -> None:
         parser.exit(1, f"Could not install Claude Code: {error}\n")
     os.environ["PATH"] = os.pathsep.join((str(claude.parent), str(Path(sys.executable).parent), os.environ["PATH"]))
 
-    if args.sign_in or sys.stdin.isatty():
-        status = subprocess.run([claude, "auth", "status"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if args.sign_in or status.returncode:
-            login = subprocess.run([claude, "auth", "login"])
-            if login.returncode:
-                print("Claude Code sign-in did not complete. Use --sign-in to try again.", file=sys.stderr)
+    reason = None if args.sign_in else claude_sign_in_reason(claude)
+    if reason:
+        print(reason, file=sys.stderr)
+    if args.sign_in or (reason and sys.stdin.isatty()):
+        login = subprocess.run([claude, "auth", "login"])
+        if login.returncode:
+            print("Claude Code sign-in did not complete. Use --sign-in to try again.", file=sys.stderr)
+    elif reason:
+        print("Run TobbyInbox in a terminal with --sign-in to renew it.", file=sys.stderr)
 
     generated_token = None
     if token is None:

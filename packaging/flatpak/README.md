@@ -19,7 +19,9 @@ Follow the Claude Code sign-in prompt. Open the URL printed in the terminal and 
 flatpak run io.github.ThinkerYzu.TobbyInbox --access-token 'your-token'
 ```
 
-The launcher also accepts TobbyInbox's `--port`, `--viewer-port`, and `--scheduler` options. Use `--sign-in` to run Claude Code sign-in again. Keep the app running for its bundled scheduler to tick.
+At launch, TobbyInbox checks the Claude CLI for a missing or expired sign-in. In a terminal it prompts you to sign in again when needed. On a noninteractive launch it shows how to sign in and starts the local UI. Use `--sign-in` to renew manually.
+
+The launcher also accepts TobbyInbox's `--port`, `--viewer-port`, and `--scheduler` options. Keep the app running for its bundled scheduler to tick.
 
 ## Build the bundle
 

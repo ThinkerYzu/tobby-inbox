@@ -1,4 +1,4 @@
-# Local build example. Run with build.sh --flathub so the server entry point is staged.
+# Run with build.sh --flathub so the server entry point is staged.
 # The wheel list is specific to Freedesktop SDK 26.08 on x86-64.
 id: io.github.thinkeryzu.tobby-inbox
 runtime: org.freedesktop.Platform

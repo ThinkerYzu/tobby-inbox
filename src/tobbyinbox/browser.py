@@ -1,5 +1,6 @@
 """Configure an interactive agent with the shared TabBraid profile."""
 
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -8,6 +9,11 @@ import secrets
 import sys
 
 from r2d2box import AgentConfig
+
+
+@dataclass(frozen=True, kw_only=True)
+class BrowserAgentConfig(AgentConfig):
+    browser_ready: Path
 
 
 def state_path() -> Path:
@@ -23,7 +29,7 @@ def tabbraid_command() -> str:
     return os.environ.get("TOBBYINBOX_TABBRAID", "tabbraid")
 
 
-def agent_config(topic: str, session: str, *, viewer_socket: Path | None = None) -> AgentConfig:
+def agent_config(topic: str, session: str, *, viewer_socket: Path | None = None) -> BrowserAgentConfig:
     state = state_path()
     work_dir = state / "agent"
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -36,7 +42,8 @@ def agent_config(topic: str, session: str, *, viewer_socket: Path | None = None)
         "End your turn and ask them to click Done and tell you when to continue."
         if viewer_socket else ""
     )
-    return AgentConfig(
+    return BrowserAgentConfig(
+        browser_ready=ready,
         agent="claude",
         cwd=work_dir,
         append_system_prompt=(

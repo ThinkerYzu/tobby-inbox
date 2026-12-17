@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 import sys
 
@@ -5,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from r2d2box import SubmitRejected
+from r2d2box import AgentHost, SubmitRejected
 
 from tobbyinbox.browser import agent_config, profile_path
 from tobbyinbox.chat_sessions import ChatHost, ChatTranscriptStore
@@ -32,6 +33,40 @@ def test_tabbraid_keeps_existing_main_profile_for_every_chat(tmp_path, monkeypat
     assert config.cwd.is_dir()
     assert config.bypass_permissions is False
     assert config.allowed_tools == ["mcp__tabbraid"]
+
+
+@pytest.mark.anyio
+async def test_chat_waits_for_tabbraid_before_returning_proxy(tmp_path, monkeypatch):
+    monkeypatch.setenv("TOBBYINBOX_STATE_DIR", str(tmp_path))
+    config = agent_config("inbox", "main")
+    host = ChatHost(agent_config, build_prompt=None, store=ChatTranscriptStore(tmp_path))
+    proxy = SimpleNamespace(alive=True, close=AsyncMock())
+    monkeypatch.setattr(AgentHost, "start_proxy", AsyncMock(return_value=proxy))
+
+    starting = asyncio.create_task(host.start_proxy(config, "existing-session", "inbox/main"))
+    await asyncio.sleep(0)
+    try:
+        assert not starting.done()
+        config.browser_ready.touch()
+        assert await asyncio.wait_for(starting, timeout=1) is proxy
+        proxy.close.assert_not_awaited()
+    finally:
+        starting.cancel()
+        await asyncio.gather(starting, return_exceptions=True)
+
+
+@pytest.mark.anyio
+async def test_chat_readiness_timeout_rejects_prompt_and_closes_proxy(tmp_path, monkeypatch):
+    monkeypatch.setenv("TOBBYINBOX_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr("tobbyinbox.chat_sessions.BROWSER_READY_TIMEOUT", 0)
+    config = agent_config("inbox", "main")
+    host = ChatHost(agent_config, build_prompt=None, store=ChatTranscriptStore(tmp_path))
+    proxy = SimpleNamespace(alive=True, close=AsyncMock())
+    monkeypatch.setattr(AgentHost, "start_proxy", AsyncMock(return_value=proxy))
+
+    with pytest.raises(SubmitRejected, match="TabBraid did not finish"):
+        await host.start_proxy(config, "existing-session", "inbox/main")
+    proxy.close.assert_awaited_once()
 
 
 @pytest.mark.anyio

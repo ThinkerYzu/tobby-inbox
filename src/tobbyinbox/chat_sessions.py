@@ -4,11 +4,14 @@ import asyncio
 from hashlib import sha256
 from pathlib import Path
 
-from r2d2box import AgentHost, FileTranscriptStore, Session, SessionInfo, SubmitRejected
+from r2d2box import AgentConfig, AgentHost, AgentProxy, FileTranscriptStore, Session, SessionInfo, SubmitRejected
+
+from tobbyinbox.browser import BrowserAgentConfig
 
 CHAT_TOPIC = "inbox"
 MAIN_SESSION = "main"
 SESSION_COOKIE = "tobbyinbox_session"
+BROWSER_READY_TIMEOUT = 12
 
 
 class ChatTranscriptStore(FileTranscriptStore):
@@ -55,6 +58,26 @@ class ChatHost(AgentHost):
         session = await super().create_session(topic)
         self.store.remember(topic, session.name)
         return session
+
+    async def start_proxy(self, config: AgentConfig, resume: str | None, tag: str) -> AgentProxy:
+        proxy = await super().start_proxy(config, resume, tag)
+        if not isinstance(config, BrowserAgentConfig):
+            return proxy
+
+        # Claude snapshots its tools before UserPromptSubmit can wait for them.
+        try:
+            async with asyncio.timeout(BROWSER_READY_TIMEOUT):
+                while proxy.alive and not config.browser_ready.is_file():
+                    await asyncio.sleep(0.05)
+            if not proxy.alive:
+                raise SubmitRejected("Claude stopped before TabBraid finished loading. Please try again.")
+        except TimeoutError as error:
+            await proxy.close()
+            raise SubmitRejected("TabBraid did not finish loading its tools. Please try again.") from error
+        except BaseException:
+            await proxy.close()
+            raise
+        return proxy
 
     async def handoff_profile(self, recipient: tuple[str, str] | None) -> None:
         """Yield the shared browser profile to a submitting chat or to sign-in."""

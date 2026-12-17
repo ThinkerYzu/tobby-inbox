@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse
 from tobbyinbox.browser import state_path
 from tobbyinbox.todos import TodoNotFound, TodoStore
 from tobbyinbox.web_access import same_origin
-from tobbyinbox.web_ui import templates
+from tobbyinbox.web_ui import render_workspace
 
 
 def open_todos() -> TodoStore:
@@ -16,12 +16,12 @@ def open_todos() -> TodoStore:
 
 
 def render(request: Request, section: str, *, error: str | None = None, **context):
-    return templates.TemplateResponse(
+    return render_workspace(
         request,
         "todos.html",
         {"section": section, "error": error, **context},
         status_code=422 if error else 200,
-        headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},
+        referrer_policy="same-origin",
     )
 
 

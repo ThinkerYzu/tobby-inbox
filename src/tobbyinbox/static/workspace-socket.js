@@ -127,7 +127,15 @@
 
   function workspaceUrl(url) {
     return url.origin === location.origin &&
-      /^\/(?:browser(?:\/shared\/[^/]+)?)?$/.test(url.pathname);
+      (url.pathname === "/" ||
+        /^\/(?:todos|library|schedule)(?:\/|$)/.test(url.pathname) ||
+        /^\/browser(?:\/shared\/[^/]+)?$/.test(url.pathname));
+  }
+
+  function headAssets(page) {
+    return [...page.head.querySelectorAll("link[href], script[src]")]
+      .map(node => node.getAttribute(node.tagName === "LINK" ? "href" : "src"))
+      .join("\n");
   }
 
   let pending;
@@ -147,10 +155,13 @@
       if (request.signal.aborted) return;
       const main = page.querySelector("main");
       const header = page.querySelector(".workspace-header");
-      if (!main || !header || (response.ok && !workspaceUrl(target))) return location.assign(target);
+      if (!main || !header || (response.ok && !workspaceUrl(target)) ||
+          headAssets(page) !== headAssets(document)) return location.assign(target);
 
       window.dispatchEvent(new Event("tobbyinbox:before-navigate"));
       unmountViewer();
+      document.querySelector('meta[name="referrer"]').content =
+        page.querySelector('meta[name="referrer"]').content;
       document.querySelector("main").replaceWith(main);
       document.querySelector(".workspace-header").replaceWith(header);
       document.body.className = page.body.className;
@@ -176,6 +187,7 @@
         event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
         link.hasAttribute("download") || !workspaceUrl(new URL(link.href))) return;
     if (link.target && link.target !== "_self" && !link.pathname.startsWith("/browser/shared/")) return;
+    if (link.hash && link.pathname === location.pathname && link.search === location.search) return;
     event.preventDefault();
     navigate(link.href);
   });

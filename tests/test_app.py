@@ -92,6 +92,26 @@ async def test_owner_can_open_inbox(client, monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_direct_todos_entry_uses_chat_workspace_assets(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("TOBBYINBOX_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("TOBBYINBOX_ACCESS_TOKEN", "test-token")
+    monkeypatch.setattr("tobbyinbox.web_ui.has_parent_transport", lambda: True)
+
+    before_signin = await client.get("/todos")
+    assert before_signin.status_code == 401
+    assert "set-cookie" not in before_signin.headers
+
+    auth = ("tobbyinbox", "test-token")
+    todos = await client.get("/todos", auth=auth)
+    assert todos.status_code == 200
+    assert (await client.get("/chat/static/r2d2box.js")).status_code == 200
+    chat_page = await client.get("/", auth=auth)
+    scripts = r'<script src="([^"]+)"'
+    assert re.findall(scripts, todos.text) == re.findall(scripts, chat_page.text)
+    assert "/static/workspace-socket.js?v=" in todos.text
+
+
+@pytest.mark.anyio
 async def test_chat_assets_and_sessions_require_the_owner_cookie(client, monkeypatch):
     monkeypatch.setenv("TOBBYINBOX_ACCESS_TOKEN", "test-token")
 

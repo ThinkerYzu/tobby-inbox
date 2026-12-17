@@ -1,7 +1,6 @@
 """ASGI entry point for the TobbyInbox web UI."""
 
 from contextlib import asynccontextmanager
-import hmac
 import os
 import secrets
 from typing import Annotated
@@ -30,7 +29,8 @@ from tobbyinbox.viewer import (
     ProfileBusy, SharedViewer, ViewerGateway, ViewerManager, ViewerOrigins, ViewerSession,
     has_parent_transport, matches, relay_viewer,
 )
-from tobbyinbox.web_ui import UI_ROOT, templates
+from tobbyinbox.web_access import CHAT_COOKIE, chat_ticket
+from tobbyinbox.web_ui import UI_ROOT, render_workspace
 from tobbyinbox.workspace_socket import PROTOCOL, workspace_socket
 
 auth = HTTPBasic(realm="TobbyInbox", auto_error=False)
@@ -88,17 +88,6 @@ async def lifespan(application: FastAPI):
 
 
 web_app = FastAPI(title="TobbyInbox", openapi_url=None, lifespan=lifespan)
-
-CHAT_COOKIE = "tobbyinbox_chat"
-
-
-def chat_ticket(access_token: str) -> str:
-    login_id = os.environ.get("TOBBYINBOX_LOGIN_ID", DEFAULT_LOGIN_ID)
-    purpose = b"tobbyinbox-chat"
-    if login_id != DEFAULT_LOGIN_ID:
-        purpose += b"\0" + login_id.encode("utf-8")
-    return hmac.digest(access_token.encode("utf-8"), purpose, "sha256").hex()
-
 
 def require_owner(
     credentials: Annotated[HTTPBasicCredentials | None, Depends(auth)],
@@ -168,10 +157,8 @@ web_app.include_router(todos_router(require_owner))
 web_app.include_router(library_router(require_owner))
 
 
-@web_app.get("/")
-async def inbox(
-    request: Request, access_token: Annotated[str, Depends(require_owner)],
-) -> HTMLResponse:
+@web_app.get("/", dependencies=[Depends(require_owner)])
+async def inbox(request: Request) -> HTMLResponse:
     name = unquote(request.cookies.get(SESSION_COOKIE, MAIN_SESSION))
     selected = None
     if name and name != MAIN_SESSION:
@@ -179,26 +166,11 @@ async def inbox(
             (info for info in await chat.host.list_sessions(CHAT_TOPIC) if info.session == name),
             None,
         )
-    response = templates.TemplateResponse(
+    return render_workspace(
         request, "chat.html",
         {"chat_session": selected.session if selected else MAIN_SESSION,
-         "selected": selected, "chat_opening_prompt": CHAT_OPENING_PROMPT,
-         "workspace_relay": has_parent_transport()},
-        headers={"Cache-Control": "no-store"},
+         "selected": selected, "chat_opening_prompt": CHAT_OPENING_PROMPT},
     )
-    return set_chat_ticket(response, request, access_token)
-
-
-def set_chat_ticket(response: HTMLResponse, request: Request, access_token: str) -> HTMLResponse:
-    response.set_cookie(
-        CHAT_COOKIE,
-        chat_ticket(access_token),
-        path="/chat",
-        secure=request.url.scheme == "https",
-        httponly=True,
-        samesite="strict",
-    )
-    return response
 
 
 def browser_origins(request: Request, *, require_origin: bool = False) -> ViewerOrigins:
@@ -228,15 +200,13 @@ async def browser(request: Request) -> HTMLResponse:
     if share:
         return shared_viewer_page(request, origins, share)
     session = viewer.current
-    response = templates.TemplateResponse(
+    return render_workspace(
         request, "browser.html", {
             "target": viewer_url(origins, session) if session and not session.closed.is_set() else None,
-            "workspace_relay": has_parent_transport(),
             "previous_share": next(reversed(viewer.shares.values()), None),
         },
-        headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},
+        referrer_policy="same-origin",
     )
-    return set_chat_ticket(response, request, os.environ["TOBBYINBOX_ACCESS_TOKEN"])
 
 
 @web_app.post("/browser/start", dependencies=[Depends(require_owner)])
@@ -277,9 +247,9 @@ async def browse_shared(request: Request, share_id: str) -> HTMLResponse:
     origins = browser_origins(request)
     share = viewer.shares.get(share_id)
     if share is None:
-        return templates.TemplateResponse(
+        return render_workspace(
             request, "browser_shared.html", {"message": "This shared browser link has expired."},
-            status_code=410, headers={"Cache-Control": "no-store"},
+            status_code=410, referrer_policy="same-origin",
         )
     return shared_viewer_page(request, origins, share)
 
@@ -288,17 +258,15 @@ def shared_viewer_page(
     request: Request, origins: ViewerOrigins, share: SharedViewer, *, error: str | None = None,
 ) -> HTMLResponse:
     session = share.session
-    response = templates.TemplateResponse(
+    return render_workspace(
         request, "browser_shared.html",
         {
-            "workspace_relay": has_parent_transport(),
             "share": share, "target": viewer_url(origins, session) if session else None,
             "lease": session.relay_token if session else None, "error": error,
         },
         status_code=409 if error else 200,
-        headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},
+        referrer_policy="same-origin",
     )
-    return set_chat_ticket(response, request, os.environ["TOBBYINBOX_ACCESS_TOKEN"])
 
 
 @web_app.post("/browser/shared/{share_id}/reopen", dependencies=[Depends(require_owner)])

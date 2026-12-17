@@ -7,17 +7,17 @@ from markupsafe import Markup
 
 from tobbyinbox.browser import state_path
 from tobbyinbox.library import Library, LibraryNotFound
-from tobbyinbox.web_ui import templates
+from tobbyinbox.web_ui import render_workspace
 
 markdown = MarkdownIt("commonmark", {"html": False}).enable("table")
 
 
 def render(request: Request, **context):
-    return templates.TemplateResponse(
+    return render_workspace(
         request,
         "library.html",
         context,
-        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+        referrer_policy="no-referrer",
     )
 
 

@@ -12,7 +12,7 @@ from tobbyinbox import scheduling as jobs
 from tobbyinbox.browser import profile_path
 from tobbyinbox.scripts import ScriptRegistry
 from tobbyinbox.web_access import same_origin
-from tobbyinbox.web_ui import templates
+from tobbyinbox.web_ui import render_workspace
 
 
 class TaskForm(BaseModel):
@@ -50,14 +50,14 @@ class TaskForm(BaseModel):
 
 def render(request: Request, cfg, section: str, **context):
     runs, seen, unread_notes = jobs.inbox_state(cfg)
-    return templates.TemplateResponse(
+    return render_workspace(
         request,
         "schedule.html",
         {
             "section": section, "runs": runs, "seen": seen, "notes_count": unread_notes,
             "results_count": sum(run.id not in seen for run, _ in runs), **context,
         },
-        headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},
+        referrer_policy="same-origin",
     )
 
 

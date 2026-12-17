@@ -66,7 +66,7 @@ class ChatHost(AgentHost):
 
     async def start_proxy(self, config: AgentConfig, resume: str | None, tag: str) -> AgentProxy:
         proxy = await super().start_proxy(config, resume, tag)
-        if not isinstance(config, BrowserAgentConfig):
+        if not isinstance(config, BrowserAgentConfig) or config.browser_ready is None:
             return proxy
 
         # Claude snapshots its tools before UserPromptSubmit can wait for them.
@@ -75,7 +75,7 @@ class ChatHost(AgentHost):
                 while proxy.alive and not config.browser_ready.is_file():
                     await asyncio.sleep(0.05)
             if not proxy.alive:
-                raise SubmitRejected("Claude stopped before TabBraid finished loading. Please try again.")
+                raise SubmitRejected("The agent stopped before TabBraid finished loading. Please try again.")
         except TimeoutError as error:
             await proxy.close()
             raise SubmitRejected("TabBraid did not finish loading its tools. Please try again.") from error

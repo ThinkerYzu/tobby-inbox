@@ -1,4 +1,5 @@
 import asyncio
+import json
 from pathlib import Path
 import sys
 
@@ -33,6 +34,28 @@ def test_tabbraid_keeps_existing_main_profile_for_every_chat(tmp_path, monkeypat
     assert config.cwd.is_dir()
     assert config.bypass_permissions is False
     assert config.allowed_tools == ["mcp__tabbraid"]
+
+
+
+def test_opencode_browser_configuration_keeps_the_shared_profile(tmp_path, monkeypatch):
+    monkeypatch.setenv("TOBBYINBOX_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("TOBBYINBOX_AGENT", "opencode")
+    monkeypatch.setenv("TOBBYINBOX_OPENCODE_MODEL", "provider/model")
+    socket = tmp_path / "view.sock"
+
+    config = agent_config("inbox", "main", viewer_socket=socket)
+    assert config.agent == "opencode"
+    assert config.extra_args == ["--no-opencode-automations", "--model", "provider/model"]
+    settings = json.loads((config.cwd / "opencode.json").read_text())
+    assert settings["permission"] == {"*": "deny", "tabbraid_*": "allow"}
+    server = settings["mcp"]["servers"]["tabbraid"]
+    assert server["codemode"] is False
+    assert config.browser_ready is None
+    for flag, path in [("--profile", profile_path()), ("--viewer-socket", socket)]:
+        assert server["command"][server["command"].index(flag) + 1] == str(path)
+    assert "library.open" in (config.cwd / "AGENTS.md").read_text()
+    assert agent_config("inbox", "main").cwd == config.cwd
+    assert agent_config("inbox", "other").cwd != config.cwd
 
 
 @pytest.mark.anyio

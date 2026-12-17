@@ -2,9 +2,10 @@
 set -euo pipefail
 
 usage() {
-    printf 'Usage: %s [--from-source | --flathub MANIFEST]\n' "$0"
+    printf 'Usage: %s [--from-source | --local-agents | --flathub MANIFEST]\n' "$0"
     printf 'Build the pinned x86-64 Flatpak in build/flatpak-artifacts.\n'
     printf 'Use --from-source to package the checkout as a separate local bundle.\n'
+    printf 'Use --local-agents to also include neighboring agent-proxy and r2d2box checkouts.\n'
     printf 'Use --flathub to lint and build a supplied submission manifest.\n'
 }
 
@@ -19,7 +20,7 @@ case "$#" in
     0) required_commands+=(flatpak-builder) ;;
     1)
         case "$option" in
-            --from-source) required_commands+=(flatpak-builder uv python3) ;;
+            --from-source|--local-agents) required_commands+=(flatpak-builder uv python3) ;;
             -h|--help) usage; exit 0 ;;
             *) invalid_usage ;;
         esac
@@ -85,16 +86,28 @@ trap 'rm -rf -- "$bundle_tmp"' EXIT
 manifest_dir=$script_dir
 bundle_suffix=
 
-if [[ "$option" == --from-source ]]; then
+if [[ "$option" == --from-source || "$option" == --local-agents ]]; then
     stage=$bundle_tmp/source
     manifest_dir=$stage/packaging/flatpak
     bundle_suffix=-local
     mkdir -p -- "$stage/packaging" "$stage/src/tobbyinbox"
     cp -R -- "$script_dir" "$manifest_dir"
     cp -- "$source_root/src/tobbyinbox/__main__.py" "$stage/src/tobbyinbox/"
-    uv build "$source_root" --out-dir "$manifest_dir"
+    distributions=(tobbyinbox)
+    uv build --wheel "$source_root" --out-dir "$manifest_dir"
+    if [[ "$option" == --local-agents ]]; then
+        for checkout in agent-proxy r2d2box; do
+            if [[ ! -f "$source_root/../$checkout/pyproject.toml" ]]; then
+                printf 'Missing neighboring checkout: %s\n' "$checkout" >&2
+                exit 1
+            fi
+            uv build --wheel "$source_root/../$checkout" --out-dir "$manifest_dir"
+        done
+        distributions+=(thinkeryzu_agent_proxy r2d2box)
+        bundle_suffix=-local-agents
+    fi
 
-    python3 - "$manifest_dir" <<'PY'
+    python3 - "$manifest_dir" "${distributions[@]}" <<'PY'
 import json
 from pathlib import Path
 import sys
@@ -103,16 +116,17 @@ from urllib.parse import urlsplit
 manifest_dir = Path(sys.argv[1])
 lock = manifest_dir / "python-wheels.json"
 sources = json.loads(lock.read_text())
-wheels = list(manifest_dir.glob("tobbyinbox-*.whl"))
-app_sources = [
-    source for source in sources
-    if Path(urlsplit(source.get("url", "")).path).name.startswith("tobbyinbox-")
-]
-if len(wheels) != 1 or len(app_sources) != 1:
-    raise SystemExit("Expected one local TobbyInbox wheel and one pinned TobbyInbox source.")
-
-app_sources[0].clear()
-app_sources[0].update(type="file", path=wheels[0].name)
+for distribution in sys.argv[2:]:
+    prefix = f"{distribution}-"
+    wheels = list(manifest_dir.glob(f"{prefix}*.whl"))
+    pinned = [
+        source for source in sources
+        if Path(urlsplit(source.get("url", "")).path).name.startswith(prefix)
+    ]
+    if len(wheels) != 1 or len(pinned) != 1:
+        raise SystemExit(f"Expected one local wheel and one pinned source for {distribution}.")
+    pinned[0].clear()
+    pinned[0].update(type="file", path=wheels[0].name)
 lock.write_text(json.dumps(sources, indent=2) + "\n")
 PY
 fi

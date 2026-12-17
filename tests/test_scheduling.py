@@ -1,5 +1,7 @@
 import asyncio
 from datetime import timedelta
+import json
+import os
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import shutil
@@ -17,6 +19,7 @@ from tobbyinbox import scheduling as jobs
 from tobbyinbox.app import app, web_app
 from tobbyinbox.browser import profile_path
 from tobbyinbox.browser_mcp import scheduled_tool
+from tobbyinbox.scheduled_run import flatpak_backend
 from tobbyinbox.scripts import ScriptRegistry
 
 APP_ORIGIN = "http://testserver"
@@ -25,6 +28,26 @@ APP_ORIGIN = "http://testserver"
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+
+def test_scheduled_prompt_recovers_flatpak_backend_from_state(tmp_path, monkeypatch):
+    for name in ("XDG_CONFIG_HOME", "AGENTPROXY_OPENCODE_BIN", "TOBBYINBOX_OPENCODE_MODEL",
+                 "OPENCODE_DISABLE_AUTOUPDATE"):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name, raising=False)
+    assert flatpak_backend(tmp_path) == ("claude", None)
+
+    opencode = str(tmp_path / "bin" / "opencode")
+    private_config = str(tmp_path / "config")
+    (tmp_path / "agent-backend.json").write_text(json.dumps({
+        "agent": "opencode", "opencode_model": "provider/model",
+        "xdg": {"XDG_CONFIG_HOME": private_config}, "executable": opencode,
+    }))
+    assert flatpak_backend(tmp_path) == ("opencode", opencode)
+    assert os.environ["XDG_CONFIG_HOME"] == private_config
+    assert os.environ["AGENTPROXY_OPENCODE_BIN"] == opencode
+    assert os.environ["TOBBYINBOX_OPENCODE_MODEL"] == "provider/model"
 
 
 @pytest.mark.anyio

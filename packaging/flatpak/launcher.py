@@ -1,10 +1,11 @@
 #!/app/venv/bin/python
-"""Provision Claude Code and launch TobbyInbox inside Flatpak."""
+"""Configure an agent backend and launch TobbyInbox inside Flatpak."""
 
 import argparse
 from datetime import UTC, datetime
 import fcntl
 import hashlib
+from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,8 @@ import secrets
 import shutil
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+import tarfile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from urllib.request import urlopen
 
 from tobbyinbox_server import add_server_arguments, serve
@@ -22,6 +24,109 @@ CLAUDE_VERSION = "2.1.345"
 # Linux x86-64 checksum from Anthropic's signed 2.1.345 release manifest.
 CLAUDE_SHA256 = "ae700e8ead0ca546017716bb07d708b13647de63e0cb9218eed14f3ec59139d6"
 CLAUDE_URL = f"https://downloads.claude.ai/claude-code-releases/{CLAUDE_VERSION}/linux-x64/claude"
+
+
+OPENCODE_VERSION = "2.6.1"
+OPENCODE_SHA256 = "90802c57ae6c1aab322744314812c9ca4c9aee5ea994d3f79d55d48036e5ea02"
+OPENCODE_URL = (
+    f"https://github.com/anomalyco/opencode/releases/download/v{OPENCODE_VERSION}/"
+    "opencode-linux-x64-baseline.tar.gz"
+)
+
+
+def install_opencode(directory: Path) -> Path:
+    binary = directory / OPENCODE_VERSION / "opencode"
+    directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with (directory / ".install.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not binary.is_file():
+            print(f"Downloading OpenCode {OPENCODE_VERSION}…", flush=True)
+            with TemporaryDirectory(dir=directory) as temporary:
+                archive = Path(temporary) / "opencode.tar.gz"
+                with urlopen(OPENCODE_URL, timeout=30) as response, archive.open("wb") as output:
+                    shutil.copyfileobj(response, output)
+                with archive.open("rb") as source:
+                    digest = hashlib.file_digest(source, "sha256").hexdigest()
+                if digest != OPENCODE_SHA256:
+                    raise ValueError("The OpenCode archive does not match the release checksum.")
+                executable = Path(temporary) / "opencode"
+                with tarfile.open(archive) as release:
+                    member = release.getmember("opencode")
+                    if not member.isfile():
+                        raise ValueError("The OpenCode release is missing its executable.")
+                    with release.extractfile(member) as source, executable.open("wb") as output:
+                        shutil.copyfileobj(source, output)
+                executable.chmod(0o700)
+                binary.parent.mkdir(mode=0o700, exist_ok=True)
+                executable.replace(binary)
+    return binary
+
+
+def supports_opencode() -> bool:
+    from r2d2box import config
+    from tobbyinbox import browser
+
+    return (
+        hasattr(browser, "opencode_args")
+        and getattr(config, "OPENCODE_AGENT", None) == "opencode"
+        and find_spec("agentproxy.opencode_cli") is not None
+    )
+
+
+def choose_agent(available: tuple[str, ...]) -> str:
+    if len(available) == 1 or not sys.stdin.isatty():
+        return available[0]
+    while True:
+        choice = input("Agent backend [1] Claude Code, [2] OpenCode (default 1): ").strip().lower()
+        if choice in ("", "1", "claude"):
+            return "claude"
+        if choice in ("2", "opencode"):
+            return "opencode"
+        print("Enter 1 for Claude Code or 2 for OpenCode.")
+
+
+def valid_model(model: str) -> bool:
+    provider, _, name = model.partition("/")
+    return bool(provider and name) and not any(character.isspace() for character in model)
+
+
+def setup_opencode(
+    binary: Path, model: str | None, *, configure: bool, choose_model: bool, sign_in: bool,
+) -> str | None:
+    # Standalone setup commands use the private sandbox config without leaving a daemon.
+    command = [binary, "--standalone"]
+    if configure and not sign_in:
+        print("OpenCode uses the credentials or providers configured inside this Flatpak.")
+        sign_in = input("Connect a model provider now? [y/N] ").strip().lower() in ("y", "yes")
+    if sign_in:
+        subprocess.run([*command, "auth", "login"], check=True)
+    if choose_model:
+        while True:
+            reply = input(f"OpenCode model [provider/model, ? to list, - for OpenCode default] "
+                          f"({model or 'OpenCode default'}): ").strip()
+            if not reply:
+                break
+            if reply == "?":
+                subprocess.run([*command, "models"], check=False)
+            elif reply == "-":
+                return None
+            elif valid_model(reply):
+                return reply
+            else:
+                print("Enter an OpenCode model in provider/model format.")
+    return model
+
+
+def save_agent(path: Path, settings: dict) -> None:
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
+        temporary = Path(output.name)
+        try:
+            json.dump(settings, output)
+            output.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 def install_claude(directory: Path) -> Path:
@@ -73,13 +178,33 @@ def claude_sign_in_reason(claude: Path) -> str | None:
     return None
 
 
+def setup_claude(data: Path, *, sign_in: bool, interactive: bool) -> Path:
+    config = Path(os.environ["XDG_CONFIG_HOME"]) / "claude-code"
+    config.mkdir(parents=True, mode=0o700, exist_ok=True)
+    os.environ["CLAUDE_CONFIG_DIR"] = str(config)
+    os.environ["DISABLE_AUTOUPDATER"] = "1"
+    claude = install_claude(data / "claude-code")
+    os.environ["PATH"] = os.pathsep.join((str(claude.parent), os.environ["PATH"]))
+    reason = None if sign_in else claude_sign_in_reason(claude)
+    if reason:
+        print(reason, file=sys.stderr)
+    if sign_in or (reason and interactive):
+        subprocess.run([claude, "auth", "login"], check=True)
+    elif reason:
+        print("Run TobbyInbox in a terminal with --sign-in to renew it.", file=sys.stderr)
+
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__,
         allow_abbrev=False,
     )
     parser.add_argument("--access-token", help="Use this token for the local web UI")
-    parser.add_argument("--sign-in", action="store_true", help="Start Claude Code sign-in")
+    parser.add_argument("--agent", choices=("claude", "opencode"), help="Select and remember an agent backend")
+    parser.add_argument("--configure-agent", action="store_true", help="Run setup for the selected backend")
+    parser.add_argument("--sign-in", action="store_true", help="Start sign-in for the selected backend")
+    parser.add_argument("--model", help="Remember an OpenCode provider/model")
     add_server_arguments(parser)
     args = parser.parse_args()
 
@@ -90,27 +215,64 @@ def main() -> None:
         parser.error("The access token must be nonempty and contain only printable ASCII characters.")
 
     data = Path(os.environ["XDG_DATA_HOME"])
-    config = Path(os.environ["XDG_CONFIG_HOME"]) / "claude-code"
-    config.mkdir(parents=True, mode=0o700, exist_ok=True)
-    os.environ["CLAUDE_CONFIG_DIR"] = str(config)
-    os.environ["DISABLE_AUTOUPDATER"] = "1"
     os.environ.setdefault("TOBBYINBOX_STATE_DIR", str(data / "tobbyinbox"))
-
+    preferences = Path(os.environ["TOBBYINBOX_STATE_DIR"]).resolve() / "agent-backend.json"
+    interactive = sys.stdin.isatty()
+    available = ("claude", "opencode") if supports_opencode() else ("claude",)
     try:
-        claude = install_claude(data / "claude-code")
-    except (OSError, ValueError) as error:
-        parser.exit(1, f"Could not install Claude Code: {error}\n")
-    os.environ["PATH"] = os.pathsep.join((str(claude.parent), str(Path(sys.executable).parent), os.environ["PATH"]))
+        try:
+            saved = json.loads(preferences.read_text())
+        except FileNotFoundError:
+            saved = {}
+        if not isinstance(saved, dict):
+            raise ValueError(f"Expected an object in {preferences}")
+        previous = saved.get("agent")
+        agent = args.agent or previous or choose_agent(available)
+        if agent not in available:
+            parser.error(f"Backend {agent!r} is unavailable in this bundle. Use --agent claude or build with --local-agents.")
+        if args.model is not None and (agent != "opencode" or not valid_model(args.model)):
+            parser.error("--model requires OpenCode and a provider/model value.")
+        if (args.configure_agent or args.sign_in) and not interactive:
+            parser.error("--configure-agent and --sign-in require an interactive terminal.")
 
-    reason = None if args.sign_in else claude_sign_in_reason(claude)
-    if reason:
-        print(reason, file=sys.stderr)
-    if args.sign_in or (reason and sys.stdin.isatty()):
-        login = subprocess.run([claude, "auth", "login"])
-        if login.returncode:
-            print("Claude Code sign-in did not complete. Use --sign-in to try again.", file=sys.stderr)
-    elif reason:
-        print("Run TobbyInbox in a terminal with --sign-in to renew it.", file=sys.stderr)
+        model = args.model or saved.get("opencode_model")
+        if model is not None and (not isinstance(model, str) or not valid_model(model)):
+            raise ValueError(f"Invalid saved OpenCode model in {preferences}. Set --agent opencode --model provider/model.")
+        configure = interactive and (args.configure_agent or previous != agent)
+        if agent == "opencode":
+            executable = install_opencode(data / "opencode-cli")
+            os.environ["AGENTPROXY_OPENCODE_BIN"] = str(executable)
+            os.environ["OPENCODE_DISABLE_AUTOUPDATE"] = "true"
+            model = setup_opencode(
+                executable, model, configure=configure, choose_model=configure and args.model is None,
+                sign_in=args.sign_in,
+            )
+        else:
+            executable = setup_claude(data, sign_in=args.sign_in or args.configure_agent, interactive=interactive)
+        # ai-crontab starts workers with a reduced environment. Record the sandbox
+        # locations needed to reuse the selected backend and its private credentials.
+        settings = {
+            "agent": agent if interactive or args.agent or previous else None,
+            "opencode_model": model,
+            "xdg": {
+                name: os.environ[name]
+                for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME")
+                if name in os.environ
+            },
+            "executable": str(executable),
+        }
+        if settings != saved:
+            save_agent(preferences, settings)
+    except (OSError, ValueError, EOFError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"Could not configure the agent backend: {error}\n")
+
+    print(f"Agent backend: {'OpenCode' if agent == 'opencode' else 'Claude Code'}", flush=True)
+    os.environ["TOBBYINBOX_AGENT"] = agent
+    if model and agent == "opencode":
+        os.environ["TOBBYINBOX_OPENCODE_MODEL"] = model
+    else:
+        os.environ.pop("TOBBYINBOX_OPENCODE_MODEL", None)
+    os.environ["PATH"] = os.pathsep.join((str(Path(sys.executable).parent), os.environ["PATH"]))
 
     generated_token = None
     if token is None:

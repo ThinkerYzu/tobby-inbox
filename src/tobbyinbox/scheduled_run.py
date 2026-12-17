@@ -1,4 +1,4 @@
-"""Run a scheduler-authorized browser script or hand a prompt task to Claude."""
+"""Run a scheduler-authorized browser script or submit a prompt to the selected agent."""
 
 import asyncio
 import json
@@ -6,11 +6,14 @@ import os
 from pathlib import Path
 import shutil
 import sys
-from tempfile import TemporaryFile
+from tempfile import TemporaryDirectory, TemporaryFile
 
 from ai_crontab import config, core
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from r2d2box import AgentConfig, AgentProxy
+
+from tobbyinbox.browser import opencode_args, write_opencode_config
 
 from tobbyinbox.scheduling import BrowserJob
 from tobbyinbox.scripts import ScriptRegistry, run_script
@@ -61,9 +64,9 @@ def browser_error(data: dict) -> str:
     return error.get("message", "TabBraid could not complete the operation.")
 
 
-def run_context(args: list[str]):
+def scheduler_mcp(args: list[str]) -> dict:
     path = Path(args[args.index("--mcp-config") + 1])
-    return json.loads(path.read_text())["mcpServers"]["ai_crontab"]["env"]
+    return json.loads(path.read_text())["mcpServers"]["ai_crontab"]
 
 
 def output(text: str, *, error: bool = False) -> None:
@@ -73,9 +76,64 @@ def output(text: str, *, error: bool = False) -> None:
     print(json.dumps({"type": "result", "result": text, "is_error": error}), flush=True)
 
 
+def flatpak_backend(state: Path) -> tuple[str, str | None]:
+    try:
+        settings = json.loads((state / "agent-backend.json").read_text())
+    except FileNotFoundError:
+        return "claude", None
+    for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
+        if name in settings["xdg"]:
+            os.environ[name] = settings["xdg"][name]
+    executable = settings["executable"]
+    if settings["agent"] == "opencode":
+        os.environ["AGENTPROXY_OPENCODE_BIN"] = executable
+        os.environ["OPENCODE_DISABLE_AUTOUPDATE"] = "true"
+        if model := settings["opencode_model"]:
+            os.environ["TOBBYINBOX_OPENCODE_MODEL"] = model
+        return "opencode", executable
+    os.environ["CLAUDE_CONFIG_DIR"] = str(Path(os.environ["XDG_CONFIG_HOME"]) / "claude-code")
+    os.environ["DISABLE_AUTOUPDATER"] = "1"
+    return "claude", executable
+
+
+
+async def opencode_result(mcp: dict, prompt: str) -> str:
+    with TemporaryDirectory(prefix="tobbyinbox-scheduled-") as temporary:
+        work = Path(temporary)
+        write_opencode_config(work, {
+            "ai_crontab": {
+                "type": "local", "codemode": False,
+                "command": [mcp["command"], *mcp["args"]], "environment": mcp["env"],
+            },
+        })
+        proxy = await AgentProxy.start(AgentConfig(
+            agent="opencode", cwd=work, extra_args=opencode_args(),
+        ), tag="scheduled run")
+        try:
+            await proxy.submit(prompt, "scheduled")
+            text = []
+            async for event in proxy.messages():
+                match event["type"]:
+                    case "text":
+                        text.append(event["text"])
+                    case "turn_end":
+                        if event["outcome"] == "success":
+                            return "".join(text)
+                        raise RuntimeError(event.get("error") or "The OpenCode turn did not complete.")
+                    case "error":
+                        raise RuntimeError(event.get("error") or "OpenCode reported an error.")
+                    case "input_request":
+                        raise RuntimeError("The scheduled OpenCode turn requested interactive input.")
+            raise RuntimeError("OpenCode exited before the scheduled turn finished.")
+        finally:
+            await proxy.close()
+
+
+
 def main() -> int:
     args = sys.argv[1:]
-    context = run_context(args)
+    mcp = scheduler_mcp(args)
+    context = mcp["env"]
     cfg = config.load(context["AI_CRONTAB_ROOT"])
     task_id = context["AI_CRONTAB_TASK_ID"]
     run_id = context["AI_CRONTAB_RUN_ID"]
@@ -83,7 +141,20 @@ def main() -> int:
         task = core.resolve(store, task_id)
     job = BrowserJob.decode(task.prompt)
     if job is None:
-        claude = shutil.which("claude", path=cfg.run_path)
+        try:
+            agent, executable = flatpak_backend(cfg.root.parent)
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            output(f"Could not load the Flatpak agent settings: {error}", error=True)
+            return 0
+        if agent == "opencode":
+            try:
+                message = json.loads(sys.stdin.readline())["message"]
+                prompt = "\n".join(part["text"] for part in message["content"] if part["type"] == "text")
+                output(asyncio.run(opencode_result(mcp, prompt)))
+            except Exception as error:
+                output(str(error) or "The scheduled OpenCode prompt did not complete.", error=True)
+            return 0
+        claude = executable or shutil.which("claude", path=cfg.run_path)
         if not claude:
             output("Claude Code is not available on the scheduler's run path.", error=True)
             return 1

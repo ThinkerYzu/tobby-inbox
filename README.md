@@ -23,7 +23,7 @@ flatpak run io.github.ThinkerYzu.TobbyInbox
 
 On first launch, TobbyInbox downloads and verifies Claude Code. Follow the terminal prompt to sign in to Claude, then open the local URL printed in the terminal. Sign in to TobbyInbox as `tobbyinbox` and use the printed access token as the password.
 
-See the [Flatpak guide](packaging/flatpak/README.md) to set your own login ID and access token.
+See the [Flatpak guide](packaging/flatpak/README.md) to set your own login ID and access token or build a local bundle with Claude Code and OpenCode.
 
 ## Run with Python
 
@@ -155,7 +155,7 @@ The registry is stored as `scripts.sqlite3` under the app's state directory. A s
 
 ## Schedule work
 
-Open **Tasks** to create or edit a schedule, pause or resume a task, run it immediately, or delete it. Enter a Claude Code prompt, or select a saved browser script with a target URL and JSON arguments. For browser tasks, the saved revision is pinned when you save the task. The assistant can also create scheduled tasks using its task tools.
+Open **Tasks** to create or edit a schedule, pause or resume a task, run it immediately, or delete it. Enter a prompt for the selected agent, or select a saved browser script with a target URL and JSON arguments. For browser tasks, the saved revision is pinned when you save the task. The assistant can also create scheduled tasks using its task tools.
 
 By default, the TobbyInbox server runs a scheduler tick at startup and every 10 minutes while the server is running. This uses the ai-crontab bundled with TobbyInbox. You can select this explicitly with `python -m tobbyinbox --scheduler bundled`.
 

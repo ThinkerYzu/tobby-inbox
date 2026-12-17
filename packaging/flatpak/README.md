@@ -27,6 +27,20 @@ At launch, TobbyInbox checks the Claude CLI for a missing or expired sign-in. In
 
 The launcher also accepts TobbyInbox's `--port`, `--viewer-port`, and `--scheduler` options. Keep the app running for its bundled scheduler to tick.
 
+### Choose an agent backend
+
+A bundle built with `--local-agents` asks you to choose Claude Code or OpenCode on the first terminal launch. The choice applies to web chat and scheduled prompts. When you switch backends, existing chat transcripts remain visible and the new backend starts its own conversation. Saved browser-script jobs keep using TabBraid.
+
+```sh
+flatpak run io.github.ThinkerYzu.TobbyInbox --agent opencode
+flatpak run io.github.ThinkerYzu.TobbyInbox --configure-agent
+flatpak run io.github.ThinkerYzu.TobbyInbox --agent claude
+```
+
+For OpenCode, setup offers to connect a provider and asks for a model ID in `provider/model` format. Enter `?` for the model list or leave the field blank to keep the displayed choice. Use `--model provider/model` to set it directly and `--sign-in` to reopen the selected backend's sign-in flow. To use an already configured provider, skip connecting one during setup. OpenCode reads its configuration from `~/.var/app/io.github.ThinkerYzu.TobbyInbox/config/opencode/`. TobbyInbox limits OpenCode's tools to TabBraid in chat and ai-crontab in scheduled prompts. [OpenCode providers](https://opencode.ai/docs/providers/)
+
+On a fresh noninteractive launch, the default is Claude Code. Pass `--agent opencode --model provider/model` to select OpenCode with a provider you have already configured.
+
 ### Access from another machine
 
 With a [bundle built from the current checkout](#build-the-bundle), use `--host 0.0.0.0` to listen on all IPv4 interfaces.
@@ -58,6 +72,15 @@ For local testing, install [uv](https://docs.astral.sh/uv/getting-started/instal
 ```
 
 This writes `build/flatpak-artifacts/TobbyInbox-<version>-local-x86_64.flatpak`. The script updates the wheel lock in a temporary staging directory and keeps the other dependencies pinned. Both bundles use the same application ID, so installing either one updates the same local app.
+
+To build a bundle with OpenCode support before the dependency releases, put the OpenCode-capable `agent-proxy` and `r2d2box` checkouts next to the TobbyInbox checkout and run the following command from TobbyInbox.
+
+```sh
+./packaging/flatpak/build.sh --local-agents
+flatpak install --user ./build/flatpak-artifacts/TobbyInbox-0.1.5-local-agents-x86_64.flatpak
+```
+
+This mode packages the working trees of all three projects. The default build and `--from-source` use the pinned dependency wheels.
 
 To update either Python package, run `python3 packaging/flatpak/resolve-wheels.py TOBBYINBOX_VERSION TABBRAID_VERSION` and save its output as `packaging/flatpak/python-wheels.json`. To update Claude Code, verify the vendor's signed release manifest and update the version and `linux-x64` SHA-256 in the launcher. [Claude Code binary verification](https://code.claude.com/docs/en/setup#binary-integrity-and-code-signing)
 

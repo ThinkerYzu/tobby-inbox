@@ -19,6 +19,9 @@
     topic,
     session: active,
   });
+  const savedTurns = document.getElementById("saved-turns");
+  box.renderTranscript(JSON.parse(savedTurns.textContent));
+  savedTurns.remove();
 
   function titleOf(session, preview) {
     return session === mainSession ? "Main" : preview || "Session " + session;

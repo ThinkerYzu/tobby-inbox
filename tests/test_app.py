@@ -1,3 +1,6 @@
+import json
+import re
+
 import httpx
 import pytest
 from r2d2box import Turn
@@ -85,6 +88,27 @@ async def test_chat_assets_and_sessions_require_the_owner_cookie(client, monkeyp
         "/chat/sessions/inbox", headers={"Origin": "http://other.example"}
     )
     assert cross_origin.status_code == 403
+
+
+@pytest.mark.anyio
+async def test_inbox_includes_only_selected_saved_turns(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("TOBBYINBOX_ACCESS_TOKEN", "test-token")
+    store = ChatTranscriptStore(tmp_path)
+    monkeypatch.setattr(chat, "host", ChatHost(chat_config, build_prompt=chat_prompt, store=store))
+    await store.append_turn("inbox", "main", Turn(id="main-1", user="Main conversation"))
+    message = "</script><script>alert(1)</script>"
+    await store.append_turn("inbox", "other", Turn(id="other-1", user=message))
+
+    client.cookies.set(SESSION_COOKIE, "other")
+    assert message not in (await client.get("/")).text
+
+    response = await client.get("/", auth=("tobbyinbox", "test-token"))
+    assert response.status_code == 200
+    assert message not in response.text
+    payload = re.search(r'<script id="saved-turns" type="application/json">(.*?)</script>', response.text)
+    assert payload is not None
+    turns = json.loads(payload.group(1))
+    assert [(turn["id"], turn["user"]) for turn in turns] == [("other-1", message)]
 
 
 @pytest.mark.anyio

@@ -139,9 +139,11 @@ async def inbox(
             (info for info in await chat.host.list_sessions(CHAT_TOPIC) if info.session == name),
             None,
         )
+    session = selected.session if selected else MAIN_SESSION
+    turns = await chat.host.store.read_turns(CHAT_TOPIC, session)
     response = templates.TemplateResponse(
         request, "chat.html",
-        {"chat_session": selected.session if selected else MAIN_SESSION, "selected": selected},
+        {"chat_session": session, "selected": selected, "saved_turns": [turn.to_dict() for turn in turns]},
         headers={"Cache-Control": "no-store"},
     )
     response.set_cookie(

@@ -222,6 +222,11 @@ def inbox_state(cfg: config.Config) -> tuple[list[tuple[model.Run, str]], set[st
     return runs, seen, unread_notifications
 
 
+def result_seen(cfg: config.Config, run_id: str) -> bool:
+    with closing(_result_state(cfg)) as db:
+        return db.execute("SELECT 1 FROM seen WHERE id = ?", (run_id,)).fetchone() is not None
+
+
 def get_run(cfg: config.Config, run_id: str, *, mark_seen: bool = False) -> model.Run | None:
     with core.open_store(cfg) as store:
         run = store.get_run(run_id)

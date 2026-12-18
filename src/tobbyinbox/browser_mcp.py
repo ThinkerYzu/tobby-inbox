@@ -4,8 +4,10 @@ import argparse
 import asyncio
 from dataclasses import asdict
 import json
+import subprocess
 from pathlib import Path
 
+from ai_crontab import core, model
 from jsonschema import Draft202012Validator
 from mcp import ClientSession, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
@@ -59,20 +61,43 @@ SCRIPT_TOOLS = {
     )
 }
 
+TASK_FIELDS = {
+    "name": STRING, "schedule": STRING, "prompt": STRING, "script": STRING,
+    "revision": POSITIVE_INTEGER, "url": STRING, "arguments": OBJECT,
+    "notify": {"type": "boolean"},
+}
+INBOX_FILTERS = {
+    "task_id": STRING, "unread_only": {"type": "boolean"},
+    "offset": {"type": "integer", "minimum": 0},
+    "limit": {**POSITIVE_INTEGER, "maximum": 100},
+}
 TASK_TOOLS = {
     item.name: item
     for item in (
-        tool("tasks.list", "List the user's ai-crontab tasks and their schedules.", {}, ()),
-        tool(
-            "tasks.schedule",
-            "Schedule user-authorized work using a prompt or a saved script revision and URL.",
-            {
-                "name": STRING, "schedule": STRING, "prompt": STRING, "script": STRING,
-                "revision": POSITIVE_INTEGER, "url": STRING, "arguments": OBJECT,
-                "notify": {"type": "boolean"},
-            },
-            ("name", "schedule"),
-        ),
+        tool("tasks.list", "List scheduled tasks, IDs, enabled state and next runs.", {}, ()),
+        tool("tasks.get", "Inspect a task's prompt or pinned browser script by exact ID.",
+             {"task_id": STRING}, ("task_id",)),
+        tool("tasks.schedule", "Schedule authorized work with a prompt or a saved script and URL.",
+             TASK_FIELDS, ("name", "schedule")),
+        tool("tasks.update", "Edit authorized fields by exact ID. Omitted fields stay unchanged. "
+             "Supply a prompt to replace a script or a script and URL to replace a prompt.",
+             {"task_id": STRING, **TASK_FIELDS}, ("task_id",)),
+        tool("tasks.control", "Perform a user-authorized action by exact ID. Run starts immediately. "
+             "Pause keeps history. Delete removes the task and its history permanently.",
+             {"task_id": STRING, "action": {"enum": ["pause", "resume", "run", "delete"]}},
+             ("task_id", "action")),
+        tool("results.list", "List finished runs without marking read. Newest first, default 20.",
+             INBOX_FILTERS, ()),
+        tool("results.get", "Read a run's status, output or error without marking it read.",
+             {"run_id": STRING}, ("run_id",)),
+        tool("results.mark_read", "Mark one finished result read only on explicit user request.",
+             {"run_id": STRING}, ("run_id",)),
+        tool("notifications.list", "List notifications without marking read. Default 20.",
+             INBOX_FILTERS, ()),
+        tool("notifications.get", "Read notification text without marking it read.",
+             {"notification_id": POSITIVE_INTEGER}, ("notification_id",)),
+        tool("notifications.mark_read", "Mark one notification read only on explicit user request.",
+             {"notification_id": POSITIVE_INTEGER}, ("notification_id",)),
     )
 }
 TODO_TOOLS = {
@@ -153,27 +178,124 @@ def todo_tool(name: str, args: dict, state: Path) -> dict:
     raise ValueError("Unknown personal to-do tool.")
 
 
-def scheduled_tool(name: str, args: dict, state: Path, profile: str) -> dict:
-    cfg = jobs.scheduler_config(state)
-    if name == "tasks.list":
-        return {"tasks": [
-            {
-                "id": task.id, "name": task.name, "schedule": task.schedule,
-                "enabled": task.enabled,
-                "next_run": task.next_run.isoformat() if task.next_run else None,
-            }
-            for task in jobs.list_tasks(cfg)
-        ]}
-
-    task_name = args.pop("name")
-    schedule = args.pop("schedule")
-    script = args.pop("script", "")
-    prompt = jobs.task_prompt(cfg=cfg, name=script, profile=profile, **args)
-    task = jobs.create_task(cfg, task_name, schedule, prompt)
-    return {
-        "id": task.id, "name": task.name, "schedule": task.schedule,
+def task_data(task, *, detail=False) -> dict:
+    data = {
+        "id": task.id, "name": task.name, "schedule": task.schedule, "enabled": task.enabled,
         "next_run": task.next_run.isoformat() if task.next_run else None,
     }
+    if detail:
+        job = jobs.BrowserJob.decode(task.prompt)
+        if job:
+            data.update(script=job.name, revision=job.revision, url=job.url,
+                        arguments=job.arguments, notify=job.notify)
+        else:
+            data["prompt"] = task.prompt
+    return data
+
+
+def task_execution(cfg, fields, profile, current=None):
+    if "prompt" in fields:
+        if len(fields) != 1:
+            raise ValueError("Choose a prompt or browser script fields, not both.")
+        return jobs.task_prompt(cfg=cfg, prompt=fields["prompt"])
+    if current and "script" in current:
+        if fields.get("script", current["script"]) != current["script"]:
+            if "url" not in fields:
+                raise ValueError("Supply a URL for the new script.")
+            # A different script must not inherit private inputs or a revision.
+            current = {"notify": current["notify"]}
+        fields = {**current, **fields}
+    if not fields.get("script") or not fields.get("url"):
+        raise ValueError("Supply a prompt or a saved script and URL.")
+    return jobs.task_prompt(
+        cfg=cfg, name=fields["script"], profile=profile, url=fields["url"],
+        revision=fields.get("revision"), arguments=fields.get("arguments"),
+        notify=fields.get("notify", False),
+    )
+
+
+def inbox_page(key, items, *, task_id=None, unread_only=False, offset=0, limit=20):
+    matches = [item for item in items if (not task_id or item["task_id"] == task_id)
+               and (not unread_only or item["unread"])]
+    return {key: matches[offset:offset + limit], "total": len(matches)}
+
+
+def run_data(run, unread):
+    return {
+        "id": run.id, "task_id": run.task_id, "state": run.state, "unread": unread,
+        "started_at": run.started_at.isoformat(),
+        "ended_at": run.ended_at.isoformat() if run.ended_at else None,
+        "summary": (run.error or run.summary or "")[:500],
+    }
+
+
+def notification_data(note):
+    return {
+        "id": note.id, "task_id": note.task_id, "run_id": note.run_id,
+        "title": note.title, "priority": note.priority, "unread": note.is_unread,
+        "created_at": note.created_at.isoformat(),
+    }
+
+
+def scheduled_tool(name: str, args: dict, state: Path, profile: str) -> dict:
+    cfg = jobs.scheduler_config(state)
+    if name == "results.list":
+        runs, seen, _ = jobs.inbox_state(cfg)
+        return inbox_page("results", (
+            {**run_data(run, run.id not in seen), "task_name": title} for run, title in runs
+        ), **args)
+    if name in ("results.get", "results.mark_read"):
+        mark = name == "results.mark_read"
+        run = jobs.get_run(cfg, args["run_id"], mark_seen=mark)
+        if run is None:
+            raise ValueError("Run not found.")
+        if mark:
+            if run.state == model.ACTIVE:
+                raise ValueError("Wait for the run to finish before marking it read.")
+            return {"id": run.id, "unread": False}
+        unread = run.state != model.ACTIVE and not jobs.result_seen(cfg, run.id)
+        return {**run_data(run, unread), "text": jobs.result_text(cfg, run)}
+    if name == "notifications.list":
+        return inbox_page("notifications", map(notification_data, jobs.notifications(cfg)), **args)
+    if name in ("notifications.get", "notifications.mark_read"):
+        mark = name == "notifications.mark_read"
+        note = jobs.get_notification(cfg, args["notification_id"], mark_seen=mark)
+        if note is None:
+            raise ValueError("Notification not found.")
+        if mark:
+            return {"id": note.id, "unread": False}
+        return {**notification_data(note), "body": note.body}
+
+    fields = dict(args)
+    if name == "tasks.list":
+        tasks, active = jobs.task_overview(cfg)
+        return {"tasks": [{**task_data(task), "running": task.id in active} for task in tasks]}
+    if name == "tasks.schedule":
+        title, schedule = fields.pop("name"), fields.pop("schedule")
+        return task_data(jobs.create_task(cfg, title, schedule, task_execution(cfg, fields, profile)))
+
+    task_id = fields.pop("task_id")
+    try:
+        task = jobs.get_task(cfg, task_id)
+    except core.TaskNotFound as error:
+        raise ValueError("Task not found.") from error
+    if task.id != task_id:
+        raise ValueError("Use the exact task ID from tasks.list.")
+    if name == "tasks.get":
+        return task_data(task, detail=True)
+    if name == "tasks.control":
+        action = fields["action"]
+        try:
+            run_id = jobs.control_task(cfg, task_id, action)
+        except subprocess.TimeoutExpired as error:
+            raise ValueError("Run status unknown. Check tasks.list and results.list before retrying.") from error
+        return {"task_id": task_id, "action": action, "run_id": run_id}
+    if name != "tasks.update" or not fields:
+        raise ValueError("Supply fields to update.")
+    changes = {key: fields.pop(key) for key in ("name", "schedule") if key in fields}
+    if fields:
+        changes["prompt"] = task_execution(cfg, fields, profile, task_data(task, detail=True))
+    return task_data(jobs.change_task(cfg, task_id, **changes), detail=True)
 
 
 def result(data: dict, *, error: bool = False) -> types.CallToolResult:
@@ -253,7 +375,7 @@ async def serve(
                         return result(registry.save(**args))
                     script = registry.get(args.pop("name"), args.pop("revision", None))
                     return await run_script(browser, script, **args)
-                except (ValueError, TodoNotFound, LibraryNotFound) as error:
+                except (ValueError, TodoNotFound, LibraryNotFound, core.TaskNotFound) as error:
                     return result({"error": str(error)}, error=True)
 
             async def list_resources(_context, params):

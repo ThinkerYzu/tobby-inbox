@@ -171,6 +171,8 @@ Both modes use TobbyInbox's scheduler directory, `.tobbyinbox/scheduler/` by def
 
 Scheduled browser jobs use the profile associated with the task and run the pinned script through TabBraid. A job records a busy result if the profile is in use by sign-in or chat. In **Results**, open a finished run to see its outcome and mark it seen. **Notifications** has its own count. Select **Notify when it finishes** for a browser job whose success should also create a notification.
 
+In Chat, ask the assistant to inspect, edit, pause, resume, run or delete scheduled tasks. Pausing keeps history. Deleting removes the task and its run history. The assistant can summarize unread notifications, investigate failed runs and turn selected items into to-dos or Library notes. Chat reads leave both counters unchanged unless you explicitly ask to mark items read.
+
 ## Personal to-dos
 
 Open **To-dos** to create an item, update its title and details, add progress notes, or mark it complete. The assistant can manage the same items through chat. Progress notes show whether they came from you or the assistant.

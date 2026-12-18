@@ -211,7 +211,9 @@ async def test_due_script_job_runs_without_web_server(tmp_path, monkeypatch):
                 command="tabbraid", args=["--mcp-stdio", "--profile", str(profile)],
             )
             async with Client(occupied, mode="2026-07-28", read_timeout_seconds=10):
-                competing_id = jobs.control_task(cfg, task["id"], "run")
+                competing_id = scheduled_tool("tasks.control", {
+                    "task_id": task["id"], "action": "run",
+                }, tmp_path, profile.name)["run_id"]
                 with anyio.fail_after(25):
                     while (competing := jobs.get_run(cfg, competing_id)).state == "active":
                         await anyio.sleep(0.1)
@@ -249,3 +251,108 @@ async def test_web_browser_task_pins_the_saved_revision(schedule_client, monkeyp
     assert job.arguments == {}
     assert job.notify is True
     assert job.profile == profile_path("inbox", "main").name
+    registry.save("check-mail", "https://mail.example.test", "read", "New version.",
+                  {"type": "object"}, "A title.", "() => document.title")
+    updated = scheduled_tool("tasks.update", {
+        "task_id": task.id, "schedule": "0 10 * * *", "notify": False,
+    }, cfg.root.parent, job.profile)
+    assert updated["revision"] == 1 and not updated["notify"]
+    assert updated["url"] == job.url and "command" not in updated and "profile" not in updated
+
+
+def test_agent_schedule_controls_and_exact_ids(tmp_path, monkeypatch):
+    def call(tool, **args):
+        return scheduled_tool("tasks." + tool, args, tmp_path, "main")
+
+    task = call("schedule", name="Morning", schedule="0 9 * * *", prompt="Review notes.")
+    ref = {"task_id": task["id"]}
+    assert call("get", **ref)["prompt"] == "Review notes."
+    with pytest.raises(ValueError, match="exact task ID"):
+        call("control", task_id="Morning", action="delete")
+    with pytest.raises(ValueError, match="not found"):
+        call("get", task_id="missing")
+    with pytest.raises(ValueError, match="Supply fields"):
+        call("update", **ref)
+    updated = call("update", **ref, name="Evening", schedule="0 18 * * *")
+    assert updated["prompt"] == "Review notes." and updated["name"] == "Evening"
+    assert call("update", **ref, prompt="Review tasks.")["schedule"] == "0 18 * * *"
+    for action, enabled in (("pause", False), ("resume", True)):
+        call("control", **ref, action=action)
+        assert call("list")["tasks"][0]["enabled"] is enabled
+    monkeypatch.setattr(jobs, "run_now", lambda cfg, task_id: "r_1234")
+    assert call("control", **ref, action="run")["run_id"] == "r_1234"
+    call("control", **ref, action="delete")
+    assert call("list")["tasks"] == []
+
+
+@pytest.mark.anyio
+async def test_agent_inboxes_preserve_web_counts_until_explicitly_marked(schedule_client, tmp_path):
+    def call(tool, **args):
+        return scheduled_tool(tool, args, tmp_path, "main")
+
+    cfg = jobs.scheduler_config(tmp_path)
+    task = jobs.create_task(cfg, "Check", "0 9 * * *", "Review the report.")
+    now = config.utcnow()
+    with core.open_store(cfg) as store:
+        run_id = store.claim_run(task.id, now)
+        store.finish_run(run_id, "failed", now, error="Report unavailable.")
+        note_id = core.notify(store, task.id, run_id, "Check failed", "Try again.")
+        core.notify(store, task.id, run_id, "Second note", "Other details.")
+    assert call("results.list", task_id=task.id)["results"][0]["state"] == "failed"
+    assert call("results.get", run_id=run_id)["text"] == "Report unavailable."
+    page = call("notifications.list", limit=1, offset=1)
+    assert page["total"] == 2 and len(page["notifications"]) == 1
+    assert call("notifications.get", notification_id=note_id)["body"] == "Try again."
+    assert (await schedule_client.get("/schedule/counts")).json() == {"results": 1, "notifications": 2}
+    call("notifications.mark_read", notification_id=note_id)
+    assert not call("notifications.get", notification_id=note_id)["unread"]
+    assert call("notifications.list", unread_only=True)["total"] == 1
+    assert (await schedule_client.get("/schedule/counts")).json() == {"results": 1, "notifications": 1}
+    call("results.mark_read", run_id=run_id)
+    assert call("results.list", unread_only=True)["total"] == 0
+    assert not call("results.get", run_id=run_id)["unread"]
+    assert (await schedule_client.get("/schedule/counts")).json() == {"results": 0, "notifications": 1}
+    with pytest.raises(ValueError, match="not found"):
+        call("results.get", run_id="missing")
+    with pytest.raises(ValueError, match="not found"):
+        call("notifications.mark_read", notification_id=9999)
+
+
+@pytest.mark.anyio
+@pytest.mark.skipif(shutil.which("tabbraid") is None, reason="Install the browser extra.")
+async def test_agent_discovers_and_uses_schedule_tools(tmp_path):
+    from tobbyinbox.browser_mcp import TASK_TOOLS
+
+    gateway = StdioServerParameters(command=sys.executable, args=[
+        "-m", "tobbyinbox.browser_mcp", "--tabbraid", "tabbraid",
+        "--profile", str(tmp_path / "profile"), "--database", str(tmp_path / "scripts.sqlite3"),
+    ])
+    async with Client(gateway, mode="2026-07-28", read_timeout_seconds=15) as client:
+        assert set(TASK_TOOLS) <= {tool.name for tool in (await client.list_tools()).tools}
+        task = await client.call_tool("tasks.schedule", {
+            "name": "Test", "schedule": "0 9 * * *", "prompt": "Review notes.",
+        })
+        ref = {"task_id": task.structured_content["id"]}
+        assert not (await client.call_tool("tasks.control", {**ref, "action": "pause"})).is_error
+        assert not (await client.call_tool("tasks.get", ref)).structured_content["enabled"]
+        for name in ("results.list", "notifications.list"):
+            assert (await client.call_tool(name, {})).structured_content["total"] == 0
+        assert (await client.call_tool("results.get", {"run_id": "missing"})).is_error
+        assert (await client.call_tool("notifications.list", {"limit": 0})).is_error
+
+        cfg = jobs.scheduler_config(tmp_path)
+        now = config.utcnow()
+        with core.open_store(cfg) as store:
+            run_id = store.claim_run(ref["task_id"], now)
+            store.finish_run(run_id, "ok", now, summary="Renew the pass.")
+            note_id = core.notify(store, ref["task_id"], run_id, "Renewal", "Due Friday.")
+        result = (await client.call_tool("results.get", {"run_id": run_id})).structured_content
+        note = (await client.call_tool("notifications.get", {"notification_id": note_id})).structured_content
+        todo = await client.call_tool("todos.create", {"title": result["text"], "details": note["body"]})
+        assert todo.structured_content["details"] == "Due Friday."
+        filed = await client.call_tool("library.file", {
+            "slug": "renewal", "title": note["title"], "description": result["text"],
+            "question": "When is renewal due?", "body": note["body"],
+        })
+        assert filed.structured_content["path"] == "personal-information/renewal.md"
+        assert jobs.inbox_state(cfg)[1:] == (set(), 1)

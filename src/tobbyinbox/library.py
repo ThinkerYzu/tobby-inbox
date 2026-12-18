@@ -40,7 +40,7 @@ ROOT_MAP = """# Knowledge base
 - [Personal Information](personal-information/README.md)
 - [Library maintenance](MAINTENANCE.md)
 """
-ROOT_RULES = """# Library maintenance
+ORIGINAL_ROOT_RULES = """# Library maintenance
 
 Use the topic map to find an existing home before creating a document. Keep each
 fact in one document and link to it from related material. Use short, descriptive
@@ -49,6 +49,19 @@ update the information. Keep documents current and put action items in To-dos.
 
 Each subject has a question-to-document map and its own filing rules. Start with
 [Personal Information](personal-information/README.md).
+"""
+ROOT_RULES = ORIGINAL_ROOT_RULES + """
+## Diagrams
+
+Use a diagram when it makes a relationship or process easier to understand.
+Explain the main point in nearby text. The current Library viewer shows diagram
+source, so the document should make sense without a rendered graphic.
+
+- For flows and sequences, use a fenced code block labeled `mermaid`.
+- For custom layouts, put a self-contained `<svg>` element directly in the
+  Markdown on its own lines. Include a `viewBox` and a descriptive `<title>`.
+- Keep diagrams static. Omit scripts, event handlers, embedded HTML, external
+  resources, clickable actions and Mermaid configuration directives.
 """
 SUBJECT_RULES = """# Personal Information maintenance
 
@@ -124,7 +137,10 @@ class Library:
                 (f"{SUBJECT}/MAINTENANCE.md", SUBJECT_RULES),
             ):
                 path = self.root / relative
-                if not path.exists():
+                if relative == "MAINTENANCE.md" and path.is_file() and not path.is_symlink():
+                    if path.read_bytes() == ORIGINAL_ROOT_RULES.encode():
+                        atomic_write(path, text)
+                elif not path.exists():
                     atomic_write(path, text)
             profile = self.root / USER_PROFILE
             if not profile.exists() and not profile.is_symlink():

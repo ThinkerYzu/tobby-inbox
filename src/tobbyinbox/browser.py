@@ -86,7 +86,10 @@ def agent_config(topic: str, session: str, *, viewer_socket: Path | None = None)
         "out of script source. Keep passwords and cookies out of returned data. "
         "Use the scheduled-task tools for jobs that run later and the to-do tools "
         "for the user's personal follow-ups and progress notes. Use the library tools "
-        "to search for existing personal information before filing or updating a document."
+        "to search for existing personal information before filing or updating a document. "
+        "Before adding a diagram, use library.open to read MAINTENANCE.md for Mermaid "
+        "and inline SVG guidance. Include a text explanation because the Library currently "
+        "shows diagram source."
     ) + sharing_prompt
     command = [
         sys.executable, "-m", "tobbyinbox.browser_mcp",

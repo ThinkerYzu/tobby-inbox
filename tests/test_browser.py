@@ -61,7 +61,9 @@ def test_opencode_browser_configuration_keeps_the_shared_profile(tmp_path, monke
     assert config.browser_ready is None
     for flag, path in [("--profile", profile_path()), ("--viewer-socket", socket)]:
         assert server["command"][server["command"].index(flag) + 1] == str(path)
-    assert "library.open" in (config.cwd / "AGENTS.md").read_text()
+    instructions = (config.cwd / "AGENTS.md").read_text()
+    assert "library.open" in instructions
+    assert "MAINTENANCE.md" in instructions and "inline SVG" in instructions
     assert agent_config("inbox", "main").cwd == config.cwd
     assert agent_config("inbox", "other").cwd != config.cwd
 

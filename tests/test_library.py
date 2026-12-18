@@ -23,6 +23,21 @@ def anyio_backend():
     return "asyncio"
 
 
+def test_diagram_rules_upgrade_only_the_original_guide(tmp_path):
+    from tobbyinbox.library import ORIGINAL_ROOT_RULES
+
+    guide = Library(tmp_path).root / "MAINTENANCE.md"
+    current = guide.read_text()
+    assert "`mermaid`" in current and "`<svg>`" in current
+    guide.write_text(ORIGINAL_ROOT_RULES)
+    Library(tmp_path)
+    assert guide.read_text() == current
+    custom = ORIGINAL_ROOT_RULES + "\nUse our house style.\n"
+    guide.write_text(custom)
+    Library(tmp_path)
+    assert guide.read_text() == custom
+
+
 def test_library_initializes_maps_and_rules_and_updates_in_place(tmp_path):
     library = Library(tmp_path)
     assert "[Personal Information](personal-information/README.md)" in library.read("README.md").body

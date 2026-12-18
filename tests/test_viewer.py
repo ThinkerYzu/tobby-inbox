@@ -176,6 +176,7 @@ async def test_done_releases_viewer_and_link_reopens_live_runtime(origins, upstr
                 assert '<a href="/browser" aria-current="page">Browser' in browser_tab.text
                 assert f'action="{link}/done"' in browser_tab.text
                 assert 'title="TabBraid browser"' in browser_tab.text
+                assert '/browser/finish' not in (await client.get("/")).text
                 lease = viewer.shared.session.relay_token
                 assert (await client.post(
                     link + "/done", data={"lease": lease}, headers={"Origin": VIEWER_ORIGIN},
@@ -241,11 +242,16 @@ async def test_close_browser_returns_to_chat_before_cleanup(origins, upstream, m
     ) as client:
         try:
             async with asyncio.timeout(1):
+                page = await client.get("/")
+                assert 'method="post" action="/browser/finish"' in page.text
+                assert 'Close browser</button>' in page.text
                 response = await client.post("/browser/finish", headers={"Origin": APP_ORIGIN})
                 assert response.status_code == 303 and response.headers["location"] == "/"
                 await started.wait()
                 assert viewer.reserved and session.closed.is_set()
-                assert (await client.get("/")).status_code == 200
+                page = await client.get("/")
+                assert page.status_code == 200
+                assert '/browser/finish' not in page.text
             prompting = asyncio.create_task(chat_prompt("inbox", "main", "Hello", None))
             await asyncio.sleep(0)
             assert not prompting.done() and not handed_off.is_set()
@@ -254,3 +260,4 @@ async def test_close_browser_returns_to_chat_before_cleanup(origins, upstream, m
             await viewer.wait_for_close()
         assert await prompting == "Hello"
         assert handed_off.is_set() and not viewer.reserved
+        assert '/browser/finish' not in (await client.get("/")).text

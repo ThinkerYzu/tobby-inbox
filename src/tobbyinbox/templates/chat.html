@@ -6,6 +6,12 @@
       <span id="current-session" class="current-session" role="status">{{ (selected.preview or "Session " ~ chat_session) if selected else "Main" }}</span>
       <button id="open-sessions" type="button" aria-haspopup="dialog" disabled>Sessions</button>
     </div>
+    {% if can_close_browser %}
+      <form class="chat-panel-header" method="post" action="/browser/finish">
+        <span>The browser is in use. Close it to continue chatting.</span>
+        <button type="submit">Close browser</button>
+      </form>
+    {% endif %}
     <div id="chat" data-session="{{ chat_session }}" data-opening-prompt="{{ chat_opening_prompt }}"></div>
   </section>
   <dialog id="sessions-dialog" class="sessions-dialog" aria-labelledby="sessions-heading">

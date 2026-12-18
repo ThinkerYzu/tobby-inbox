@@ -166,9 +166,11 @@ async def inbox(request: Request) -> HTMLResponse:
             (info for info in await chat.host.list_sessions(CHAT_TOPIC) if info.session == name),
             None,
         )
+    standalone = viewer.current if not viewer.shared else None
     return render_workspace(
         request, "chat.html",
         {"chat_session": selected.session if selected else MAIN_SESSION,
+         "can_close_browser": standalone is not None and not standalone.closed.is_set(),
          "selected": selected, "chat_opening_prompt": CHAT_OPENING_PROMPT},
     )
 

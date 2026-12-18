@@ -279,6 +279,8 @@ body {
   border-radius: 0 0 .6rem .6rem;
 }
 
+.chat-panel-header button { white-space: nowrap; }
+
 .chat-panel-header button, .sessions-dialog button {
   padding: .4rem .7rem;
   border: 1px solid var(--border);

@@ -55,8 +55,8 @@
   },
   {
     "type": "file",
-    "url": "https://files.pythonhosted.org/packages/f9/3a/6a75da06cb28e7e59588d6b856e5456b08a7cebf0e6009a7283b52e8e04d/fastapi-0.168.1-py3-none-any.whl",
-    "sha256": "8d1c9698383b146ec270dbe27d117371d899e0976f703e2b4c404eadc0308e3e",
+    "url": "https://files.pythonhosted.org/packages/5e/96/f77bb3a0a3fdaa6877bbe4cebf2b9792e495a267c3ded1483fe73f296b58/fastapi-0.168.3-py3-none-any.whl",
+    "sha256": "8e53f25ff06f116f30b2478938bce798b8456b2c0ae0d3ef91939ae423226fcb",
     "dest": "wheels"
   },
   {

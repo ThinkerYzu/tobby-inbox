@@ -11,11 +11,11 @@ With Flatpak installed, run these commands from the directory containing the bun
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 flatpak install --user flathub org.freedesktop.Platform//25.08
-flatpak install --user ./TobbyInbox-0.1.5-x86_64.flatpak
+flatpak install --user ./TobbyInbox-*-x86_64.flatpak
 flatpak run io.github.ThinkerYzu.TobbyInbox
 ```
 
-Follow the Claude Code sign-in prompt. Open the URL printed in the terminal and sign in as `tobbyinbox`. TobbyInbox prefers port 8080 for the app and 8081 for the viewer. It picks a free port when either default is occupied. Each launch without a supplied token generates and prints a new one. You can provide your own token as an argument or with `TOBBYINBOX_ACCESS_TOKEN`. The argument takes precedence.
+Choose Claude Code or OpenCode in the terminal, then complete sign-in or select a local model for your backend. Open the URL printed in the terminal and sign in as `tobbyinbox`. TobbyInbox prefers port 8080 for the app and 8081 for the viewer. It picks a free port when either default is occupied. Each launch without a supplied token generates and prints a new one. You can provide your own token as an argument or with `TOBBYINBOX_ACCESS_TOKEN`. The argument takes precedence.
 
 ```sh
 flatpak run io.github.ThinkerYzu.TobbyInbox --access-token 'your-token'
@@ -116,7 +116,7 @@ To test changes from local `agent-proxy` and `r2d2box` checkouts, put them next 
 
 ```sh
 ./packaging/flatpak/build.sh --local-agents
-flatpak install --user ./build/flatpak-artifacts/TobbyInbox-0.1.5-local-agents-x86_64.flatpak
+flatpak install --user ./build/flatpak-artifacts/TobbyInbox-*-local-agents-x86_64.flatpak
 ```
 
 This mode packages the working trees of all three projects. The default build and `--from-source` use the pinned dependency wheels.

@@ -12,16 +12,16 @@ TobbyInbox is an early prototype for local, single-user testing. The current ver
 
 ### Quick start with Flatpak
 
-On x86-64 Linux, install Flatpak with your system package manager and [download the TobbyInbox 0.1.5 Flatpak](https://github.com/ThinkerYzu/tobby-inbox/releases/download/v0.1.5/TobbyInbox-0.1.5-x86_64.flatpak). Run these commands from the directory containing the download.
+On x86-64 Linux, install Flatpak with your system package manager and download the x86-64 `.flatpak` from the [latest GitHub release](https://github.com/ThinkerYzu/tobby-inbox/releases/latest). Run these commands from the directory containing the downloaded bundle.
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 flatpak install --user flathub org.freedesktop.Platform//25.08
-flatpak install --user ./TobbyInbox-0.1.5-x86_64.flatpak
+flatpak install --user ./TobbyInbox-*-x86_64.flatpak
 flatpak run io.github.ThinkerYzu.TobbyInbox
 ```
 
-On first launch, TobbyInbox downloads and verifies Claude Code. Follow the terminal prompt to sign in to Claude, then open the local URL printed in the terminal. Sign in to TobbyInbox as `tobbyinbox` and use the printed access token as the password.
+On first launch, choose Claude Code or OpenCode in the terminal. Sign in if you choose Claude Code, or select a local model for OpenCode. Then open the local URL printed in the terminal. Sign in to TobbyInbox as `tobbyinbox` and use the printed access token as the password.
 
 See the [Flatpak guide](packaging/flatpak/README.md) to set your own login ID and access token or build a local bundle with Claude Code and OpenCode.
 
@@ -65,10 +65,10 @@ python -m pip install --only-binary=tobbyinbox tobbyinbox
 
 The `--only-binary=tobbyinbox` flag makes pip use a wheel for TobbyInbox. Pip also installs the scheduler and the other Python dependencies. [TobbyInbox on PyPI](https://pypi.org/project/tobbyinbox/)
 
-To install version 0.1.5 directly from GitHub, run this command in the same virtual environment. [GitHub release files](https://github.com/ThinkerYzu/tobby-inbox/releases/tag/v0.1.5)
+To install from GitHub, download the `tobbyinbox` wheel from the [latest release](https://github.com/ThinkerYzu/tobby-inbox/releases/latest). In the same virtual environment, run this command from the directory containing the downloaded wheel.
 
 ```sh
-python -m pip install https://github.com/ThinkerYzu/tobby-inbox/releases/download/v0.1.5/tobbyinbox-0.1.5-py3-none-any.whl
+python -m pip install ./tobbyinbox-*-py3-none-any.whl
 ```
 
 For browser support, follow [Install TabBraid](#install-browser-and-chat-support).

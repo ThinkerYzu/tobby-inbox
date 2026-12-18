@@ -166,7 +166,7 @@ def test_static_svg_is_an_image_and_code_examples_stay_literal():
 <circle cx="20" cy="20" r="5" fill="url(#shade)"/>
 </svg>"""
     html = markdown.render(source + "\n\n**Next**")
-    assert '<img alt="A &amp; B" src="data:image/svg+xml;base64,' in html
+    assert '<img class="library-diagram" alt="A &amp; B" src="data:image/svg+xml;base64,' in html
     assert b'<circle' in b64decode(html.split("base64,")[1].split('"')[0])
     assert "<strong>Next</strong>" in html
     assert "&lt;svg" in markdown.render(f"```svg\n{source}\n```")

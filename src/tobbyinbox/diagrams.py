@@ -66,7 +66,7 @@ def static_svg(source: str) -> str:
     root.set("xmlns", SVG_NS)
     label = root.findtext("title") or root.get("aria-label") or "Diagram"
     data = base64.b64encode(ET.tostring(root, encoding="utf-8")).decode()
-    return f'<img alt="{escape(label)}" src="data:image/svg+xml;base64,{data}">'
+    return f'<img class="library-diagram" alt="{escape(label)}" src="data:image/svg+xml;base64,{data}">'
 
 
 def render_svg(tokens, index, options, env):

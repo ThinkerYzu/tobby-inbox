@@ -37,7 +37,7 @@ window.addEventListener("message", event => {
   const block = blocks[index];
   const image = new Image();
   image.alt = "Mermaid diagram";
-  image.className = "mermaid-diagram";
+  image.className = "library-diagram";
   image.onload = () => {
     const details = document.createElement("details");
     const summary = document.createElement("summary");

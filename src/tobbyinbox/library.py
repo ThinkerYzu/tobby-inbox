@@ -5,6 +5,9 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass
 import fcntl
+from hashlib import sha256
+from itertools import count
+import os
 from pathlib import Path, PurePosixPath
 import re
 from tempfile import NamedTemporaryFile
@@ -35,12 +38,17 @@ PROFILE_QUESTIONS = PROFILE_ESSENTIAL_QUESTIONS + (
     "How much detail do you prefer in replies?",
     "Which calendar and messaging services do you use?",
 )
+USER_RULES = "USER-RULES.md"
+DEFAULT_USER_RULES = "# User rules\n\n"
 ROOT_MAP = """# Knowledge base
 
 - [Personal Information](personal-information/README.md)
 - [Library maintenance](MAINTENANCE.md)
 """
-ORIGINAL_ROOT_RULES = """# Library maintenance
+ROOT_RULES = """# Library maintenance
+
+This guide is read-only. Consult [User rules](USER-RULES.md) before filing.
+Those preferences supplement the application rules.
 
 Use the topic map to find an existing home before creating a document. Keep each
 fact in one document and link to it from related material. Use short, descriptive
@@ -49,12 +57,12 @@ update the information. Keep documents current and put action items in To-dos.
 
 Each subject has a question-to-document map and its own filing rules. Start with
 [Personal Information](personal-information/README.md).
-"""
-DIAGRAM_RULES = """
+
 ## Diagrams
 
 Use a diagram when it makes a relationship or process easier to understand.
-Explain the main point in nearby text. {viewer}
+Explain the main point in nearby text. The Library renders both formats
+and shows source for unsupported diagrams.
 
 - For flows and sequences, use a fenced code block labeled `mermaid`.
 - For custom layouts, put a self-contained `<svg>` element directly in the
@@ -62,28 +70,13 @@ Explain the main point in nearby text. {viewer}
 - Keep diagrams static. Omit scripts, event handlers, embedded HTML, external
   resources, clickable actions and Mermaid configuration directives.
 """
-SOURCE_ONLY_RULES = ORIGINAL_ROOT_RULES + DIAGRAM_RULES.format(
-    viewer="The current Library viewer shows diagram\nsource, so the document should make sense without a rendered graphic.",
-)
-RENDERING_RULES = ORIGINAL_ROOT_RULES + DIAGRAM_RULES.format(
-    viewer="The Library renders both formats and shows source for unsupported diagrams.",
-)
-WHITE_BACKING_RULES = RENDERING_RULES + "\n## Diagram contrast\n\n" + (
-    "The workspace is dark, but the Library displays diagrams on a white background. "
-    "White lines disappear on white, and pale lines can be hard to see. "
-    "Use dark strokes, arrows and labels on white. If you draw a dark background "
-    "or fill, use light marks over it. Check each line and label against the color behind it.\n"
-)
 DIAGRAM_CONTRAST = (
     "Transparent areas show the dark Library background. Black or dark lines can disappear. "
     "Use light strokes, arrows and labels on dark areas. You may add an SVG background "
     "when it helps, for example a white rectangle behind dark line art. "
     "Check every line and label against the actual background or fill behind it."
 )
-ROOT_RULES = RENDERING_RULES + "\n## Diagram contrast\n\n" + DIAGRAM_CONTRAST + "\n"
-PREVIOUS_ROOT_GUIDES = {
-    guide.encode() for guide in (ORIGINAL_ROOT_RULES, SOURCE_ONLY_RULES, RENDERING_RULES, WHITE_BACKING_RULES)
-}
+ROOT_RULES += "\n## Diagram contrast\n\n" + DIAGRAM_CONTRAST + "\n"
 SUBJECT_RULES = """# Personal Information maintenance
 
 ## Purpose and scope
@@ -99,8 +92,30 @@ existing document when it already answers the question. New documents go in
 this subject directory. The app refreshes the question-to-document map after
 each filing or update.
 
-The [library-wide rules](../MAINTENANCE.md) apply here.
+This guide is read-only. Follow the [library-wide rules](../MAINTENANCE.md)
+and consult [User rules](../USER-RULES.md).
 """
+
+
+GUIDES = {"MAINTENANCE.md": ROOT_RULES, f"{SUBJECT}/MAINTENANCE.md": SUBJECT_RULES}
+
+
+def archive_guide(path: Path) -> None:
+    if path.is_symlink() or not path.is_file():
+        return
+    # Link before unlinking so a collision can never replace an existing backup.
+    for number in count():
+        suffix = f".{number}" if number else ""
+        try:
+            os.link(path, path.with_name(path.name + ".bak" + suffix), follow_symlinks=False)
+        except FileExistsError:
+            continue
+        path.unlink()
+        return
+
+
+class RulesChanged(ValueError):
+    """The owner and assistant edited the same preferences."""
 
 
 class LibraryNotFound(LookupError):
@@ -114,6 +129,10 @@ class Document:
     description: str
     question: str
     body: str
+
+    @property
+    def revision(self) -> str:
+        return sha256(self.body.encode()).hexdigest()
 
     def summary(self) -> dict[str, str]:
         return {
@@ -152,16 +171,11 @@ class Library:
             if self.topic.is_symlink():
                 raise ValueError("The Personal Information directory must be inside the library.")
             self.topic.mkdir(exist_ok=True)
-            for relative, text in (
-                ("README.md", ROOT_MAP),
-                ("MAINTENANCE.md", ROOT_RULES),
-                (f"{SUBJECT}/MAINTENANCE.md", SUBJECT_RULES),
-            ):
+            for guide in GUIDES:
+                archive_guide(self.root / guide)
+            for relative, text in (("README.md", ROOT_MAP), (USER_RULES, DEFAULT_USER_RULES)):
                 path = self.root / relative
-                if relative == "MAINTENANCE.md" and path.is_file() and not path.is_symlink():
-                    if path.read_bytes() in PREVIOUS_ROOT_GUIDES:
-                        atomic_write(path, text)
-                elif not path.exists():
+                if not path.is_symlink() and not path.exists():
                     atomic_write(path, text)
             profile = self.root / USER_PROFILE
             if not profile.exists() and not profile.is_symlink():
@@ -203,7 +217,15 @@ class Library:
         return path
 
     def read(self, relative: str) -> Document:
-        text = self._path(relative).read_text(encoding="utf-8")
+        relative = PurePosixPath(relative).as_posix()
+        if relative in GUIDES:
+            text = GUIDES[relative]
+        else:
+            if relative == USER_RULES and (self.root / relative).is_symlink():
+                raise LibraryNotFound("Invalid user rules path.")
+            text = self._path(relative).read_text(encoding="utf-8")
+        if relative == USER_RULES:
+            return Document(relative, "User rules", "", "How should I file documents?", text)
         metadata = {}
         if text.startswith("---\n"):
             end = text.find("\n---\n", 4)
@@ -259,10 +281,24 @@ class Library:
                 raise ValueError("A document with that filename already exists. Open it to update it.")
             return self._save(relative, title, description, question, body)
 
+    def save_rules(self, body: str, revision: str | None = None) -> Document:
+        with self._editing():
+            current = self.read(USER_RULES)
+            if revision is not None and revision != current.revision:
+                raise RulesChanged("User rules changed. Review the latest version before saving.")
+            atomic_write(self.root / USER_RULES, body.replace("\r\n", "\n"))
+            return self.read(USER_RULES)
+
     def update(
         self, path: str, *, title: str | None = None, description: str | None = None,
         question: str | None = None, body: str | None = None,
     ) -> Document:
+        if path in GUIDES:
+            raise ValueError("Maintenance guides are read-only. Edit USER-RULES.md instead.")
+        if path == USER_RULES:
+            if body is None or any(value is not None for value in (title, description, question)):
+                raise ValueError("Supply only the body of USER-RULES.md.")
+            return self.save_rules(body)
         if not re.fullmatch(rf"{SUBJECT}/[a-z0-9]+(?:-[a-z0-9]+)*\.md", path):
             raise ValueError("Choose a document in the Personal Information subject.")
         if all(value is None for value in (title, description, question, body)):

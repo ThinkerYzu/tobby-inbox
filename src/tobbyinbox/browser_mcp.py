@@ -104,7 +104,7 @@ LIBRARY_TOOLS = {
         tool("library.file", "File a new Markdown document under Personal Information.",
              {"slug": STRING, "title": STRING, "description": STRING, "question": STRING, "body": STRING},
              ("slug", "title", "description", "question", "body")),
-        tool("library.update", "Update a document in place and refresh the question map.",
+        tool("library.update", "Update a personal document or the body of USER-RULES.md. Maintenance guides are read-only.",
              {"path": STRING, "title": STRING, "description": STRING, "question": STRING, "body": STRING},
              ("path",)),
     )

@@ -185,7 +185,9 @@ The Library renders standalone static `<svg>` blocks and fenced `mermaid` diagra
 
 The packaged renderer uses `dist/mermaid.min.js` and `LICENSE` from the npm package `mermaid@13.0.0`. The license is shipped as `static/mermaid.LICENSE`.
 
-The library lives under `library/` in the app's state directory. It starts with a root map and maintenance guide and one subject directory, `personal-information/`. When the assistant files or updates a document, TobbyInbox updates the subject map.
+The library lives under `library/` in the app's state directory. It starts with a root map, editable filing preferences, and one subject directory, `personal-information/`. When the assistant files or updates a document, TobbyInbox updates the subject map.
+
+Choose **Library → User rules → Edit user rules** to save filing preferences in `library/USER-RULES.md`, or ask the assistant to update them. The app supplies read-only `MAINTENANCE.md` guides at the root and under Personal Information. On first use after upgrading, it preserves existing guides as `MAINTENANCE.md.bak` in their original directories, adding a numeric suffix if needed. Copy any preferences you want to keep using into User rules. The assistant does not apply backup contents automatically.
 
 **User profile** starts as a questionnaire in Personal Information. The assistant reads it at the start of a chat session. The short questionnaire asks what you want help with, your preferred name, your email address, and your time zone. Ask for the full questionnaire to see the optional questions as well. You can answer any subset, skip questions, or return to the rest later.
 

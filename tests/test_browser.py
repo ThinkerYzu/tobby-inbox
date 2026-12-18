@@ -66,6 +66,7 @@ def test_opencode_browser_configuration_keeps_the_shared_profile(tmp_path, monke
     assert "Black or dark lines can disappear" in instructions
     assert "actual background or fill" in instructions
     assert "MAINTENANCE.md" in instructions and "inline SVG" in instructions
+    assert "USER-RULES.md" in instructions and "read-only" in instructions
     assert agent_config("inbox", "main").cwd == config.cwd
     assert agent_config("inbox", "other").cwd != config.cwd
 

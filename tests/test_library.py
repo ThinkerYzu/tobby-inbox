@@ -23,23 +23,48 @@ def anyio_backend():
     return "asyncio"
 
 
-def test_diagram_rules_upgrade_only_the_original_guide(tmp_path):
-    from tobbyinbox.library import ORIGINAL_ROOT_RULES, RENDERING_RULES, SOURCE_ONLY_RULES, WHITE_BACKING_RULES
+def test_virtual_guides_archive_old_files_without_overwriting_backups(tmp_path):
+    from tobbyinbox.library import GUIDES, USER_RULES
 
-    guide = Library(tmp_path).root / "MAINTENANCE.md"
-    current = guide.read_text()
-    assert "`mermaid`" in current and "`<svg>`" in current
-    assert "renders both formats" in current
-    assert "Black or dark lines can disappear" in current
-    assert "You may add an SVG background" in current
-    for old in (ORIGINAL_ROOT_RULES, SOURCE_ONLY_RULES, RENDERING_RULES, WHITE_BACKING_RULES):
-        guide.write_text(old)
-        Library(tmp_path)
-        assert guide.read_text() == current
-    custom = ORIGINAL_ROOT_RULES + "\nUse our house style.\n"
-    guide.write_text(custom)
-    Library(tmp_path)
-    assert guide.read_text() == custom
+    library = Library(tmp_path)
+    for name, guide in GUIDES.items():
+        path = library.root / name
+        assert not path.exists()
+        assert library.read(name).body == guide
+        path.write_bytes(b"Custom rules\r\n")
+        path.with_suffix(".md.bak").write_text("Earlier backup")
+        assert library.read(name).body == guide
+        with pytest.raises(ValueError, match="read-only"):
+            library.update(name, body="Replace")
+    reopened = Library(tmp_path)
+    for name in GUIDES:
+        path = library.root / name
+        assert not path.exists()
+        assert path.with_suffix(".md.bak").read_text() == "Earlier backup"
+        assert path.with_suffix(".md.bak.1").read_bytes() == b"Custom rules\r\n"
+    assert "Black or dark lines can disappear" in reopened.read("MAINTENANCE.md").body
+    assert "USER-RULES.md" in reopened.read("MAINTENANCE.md").body
+    reopened.update(USER_RULES, body="Use short titles.")
+    assert Library(tmp_path).read(USER_RULES).body == "Use short titles."
+    with pytest.raises(ValueError, match="only the body"):
+        reopened.update(USER_RULES, title="New title")
+
+
+def test_guide_links_cannot_redirect_writes(tmp_path):
+    from tobbyinbox.library import USER_RULES
+
+    library = Library(tmp_path)
+    target = tmp_path / "outside.md"
+    target.write_text("private")
+    (library.root / "MAINTENANCE.md").symlink_to(target)
+    rules = library.root / USER_RULES
+    rules.unlink()
+    rules.symlink_to(target)
+    reopened = Library(tmp_path)
+    assert "private" not in reopened.read("MAINTENANCE.md").body
+    with pytest.raises(LibraryNotFound):
+        reopened.update(USER_RULES, body="overwrite")
+    assert target.read_text() == "private"
 
 
 def test_library_initializes_maps_and_rules_and_updates_in_place(tmp_path):
@@ -203,3 +228,31 @@ async def test_mermaid_uses_local_sandbox_and_preserves_source(owner, tmp_path):
     assert "A --&gt; B" in page.text
     assert library.read(DOCUMENT).body.strip() == body
     assert "diagram-renderer" not in (await owner.get("/library/")).text
+
+
+@pytest.mark.anyio
+async def test_user_rules_editor_and_agent_share_preferences(owner, tmp_path):
+    from tobbyinbox.browser_mcp import library_tool
+    from tobbyinbox.library import USER_RULES
+
+    url = "/library/USER-RULES.md"
+    headers = {"Origin": "http://testserver"}
+    assert (await owner.post(url, headers=headers)).status_code == 401
+    owner.auth = ("tobbyinbox", "test-token")
+    assert url in (await owner.get("/library/")).text
+    for path in ("MAINTENANCE.md", "personal-information/MAINTENANCE.md"):
+        page = await owner.get("/library/" + path)
+        assert page.status_code == 200 and "Save rules" not in page.text
+        assert (await owner.post("/library/" + path, headers=headers)).status_code == 405
+        assert "read-only" in library_tool("library.open", {"path": path}, tmp_path)["body"]
+    revision = Library(tmp_path).read(USER_RULES).revision
+    assert revision in (await owner.get(url)).text
+    data = {"revision": revision, "body": "File by year."}
+    assert (await owner.post(url, data=data)).status_code == 403
+    assert (await owner.post(url, data=data, headers=headers)).status_code == 303
+    assert library_tool("library.open", {"path": USER_RULES}, tmp_path)["body"] == data["body"]
+    library_tool("library.update", {"path": USER_RULES, "body": "File by month."}, tmp_path)
+    conflict = await owner.post(url, data=data, headers=headers)
+    assert conflict.status_code == 409
+    assert "File by year." in conflict.text and "File by month." in conflict.text
+    assert Library(tmp_path).read(USER_RULES).body == "File by month."

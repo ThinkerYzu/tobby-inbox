@@ -22,6 +22,25 @@
     <article class="document">
       {% if show_title %}<h1>{{ document.title }}</h1>{% endif %}
       {{ content }}
+      {% if document.path == "README.md" %}
+        <a href="/library/USER-RULES.md">User rules</a>
+      {% elif editing_rules %}
+        <p>Tell the assistant how to organize your documents. These preferences supplement
+          the <a href="/library/MAINTENANCE.md">read-only maintenance guide</a>.</p>
+        <details{% if conflict is not none %} open{% endif %}>
+          <summary>Edit user rules</summary>
+          {% if conflict is not none %}
+            <p role="alert">The rules changed while you were editing. Compare your draft
+              below with the latest rules above and merge your changes before saving.</p>
+          {% endif %}
+          <form method="post" action="/library/USER-RULES.md">
+            <input type="hidden" name="revision" value="{{ document.revision }}">
+            <label for="rules-body">Filing preferences (Markdown)</label>
+            <textarea id="rules-body" name="body" rows="10" style="display:block;width:100%">{{ conflict if conflict is not none else document.body }}</textarea>
+            <button>Save rules</button>
+          </form>
+        </details>
+      {% endif %}
     </article>
     {% if diagram_nonce %}
       {% set renderer %}

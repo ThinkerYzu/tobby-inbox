@@ -1,5 +1,6 @@
 // Only the sandbox sees Mermaid's DOM. Never send HTML into the workspace.
 mermaid.initialize({
+  theme: "dark",
   startOnLoad: false, securityLevel: "strict", htmlLabels: false,
   flowchart: { htmlLabels: false }, suppressErrorRendering: true,
 });

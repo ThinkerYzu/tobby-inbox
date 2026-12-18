@@ -63,8 +63,8 @@ def test_opencode_browser_configuration_keeps_the_shared_profile(tmp_path, monke
         assert server["command"][server["command"].index(flag) + 1] == str(path)
     instructions = (config.cwd / "AGENTS.md").read_text()
     assert "library.open" in instructions
-    assert "White lines disappear on white" in instructions
-    assert "dark background or fill" in instructions
+    assert "Black or dark lines can disappear" in instructions
+    assert "actual background or fill" in instructions
     assert "MAINTENANCE.md" in instructions and "inline SVG" in instructions
     assert agent_config("inbox", "main").cwd == config.cwd
     assert agent_config("inbox", "other").cwd != config.cwd

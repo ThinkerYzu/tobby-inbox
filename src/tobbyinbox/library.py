@@ -68,15 +68,21 @@ SOURCE_ONLY_RULES = ORIGINAL_ROOT_RULES + DIAGRAM_RULES.format(
 RENDERING_RULES = ORIGINAL_ROOT_RULES + DIAGRAM_RULES.format(
     viewer="The Library renders both formats and shows source for unsupported diagrams.",
 )
-DIAGRAM_CONTRAST = (
+WHITE_BACKING_RULES = RENDERING_RULES + "\n## Diagram contrast\n\n" + (
     "The workspace is dark, but the Library displays diagrams on a white background. "
     "White lines disappear on white, and pale lines can be hard to see. "
     "Use dark strokes, arrows and labels on white. If you draw a dark background "
-    "or fill, use light marks over it. Check each line and label against the color behind it."
+    "or fill, use light marks over it. Check each line and label against the color behind it.\n"
+)
+DIAGRAM_CONTRAST = (
+    "Transparent areas show the dark Library background. Black or dark lines can disappear. "
+    "Use light strokes, arrows and labels on dark areas. You may add an SVG background "
+    "when it helps, for example a white rectangle behind dark line art. "
+    "Check every line and label against the actual background or fill behind it."
 )
 ROOT_RULES = RENDERING_RULES + "\n## Diagram contrast\n\n" + DIAGRAM_CONTRAST + "\n"
 PREVIOUS_ROOT_GUIDES = {
-    guide.encode() for guide in (ORIGINAL_ROOT_RULES, SOURCE_ONLY_RULES, RENDERING_RULES)
+    guide.encode() for guide in (ORIGINAL_ROOT_RULES, SOURCE_ONLY_RULES, RENDERING_RULES, WHITE_BACKING_RULES)
 }
 SUBJECT_RULES = """# Personal Information maintenance
 

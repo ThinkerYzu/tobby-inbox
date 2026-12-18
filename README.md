@@ -181,6 +181,10 @@ The shared list is stored in `todos.sqlite3` under the app's state directory. Us
 
 Open **Library**, then choose **Personal Information** to browse the question-to-document map. You can open Markdown documents and search their titles, questions, descriptions, and text. Ask the assistant to file or update a personal reference note, or to search the library for an answer.
 
+The Library renders standalone static `<svg>` blocks and fenced `mermaid` diagrams offline. Use basic SVG shapes, text and presentation attributes. Leave out scripts, stylesheets, external resources and interactive actions. Put an explanation near each diagram. Unsupported diagrams remain readable as source.
+
+The packaged renderer uses `dist/mermaid.min.js` and `LICENSE` from the npm package `mermaid@13.0.0`. The license is shipped as `static/mermaid.LICENSE`.
+
 The library lives under `library/` in the app's state directory. It starts with a root map and maintenance guide and one subject directory, `personal-information/`. When the assistant files or updates a document, TobbyInbox updates the subject map.
 
 **User profile** starts as a questionnaire in Personal Information. The assistant reads it at the start of a chat session. The short questionnaire asks what you want help with, your preferred name, your email address, and your time zone. Ask for the full questionnaire to see the optional questions as well. You can answer any subset, skip questions, or return to the rest later.

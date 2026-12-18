@@ -23,5 +23,18 @@
       {% if show_title %}<h1>{{ document.title }}</h1>{% endif %}
       {{ content }}
     </article>
+    {% if diagram_nonce %}
+      {% set renderer %}
+        <!doctype html>
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{{ diagram_nonce }}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+        <body>
+        <script nonce="{{ diagram_nonce }}" src="{{ asset_url('/static/mermaid.min.js') }}"></script>
+        <script nonce="{{ diagram_nonce }}" src="{{ asset_url('/static/diagram-frame.js') }}"></script>
+      {% endset %}
+      <template id="diagram-template">
+        <iframe id="diagram-renderer" sandbox="allow-scripts" title="Render diagrams"
+                srcdoc="{{ renderer | forceescape }}"></iframe>
+      </template>
+    {% endif %}
   {% endif %}
 {% endblock %}

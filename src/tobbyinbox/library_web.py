@@ -1,15 +1,20 @@
 """Browse and search the library from the authenticated web UI."""
 
 
+import secrets
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from markdown_it import MarkdownIt
 from markupsafe import Markup
 
 from tobbyinbox.browser import state_path
+from tobbyinbox.diagrams import render_svg, svg_block
 from tobbyinbox.library import Library, LibraryNotFound
 from tobbyinbox.web_ui import render_workspace
 
 markdown = MarkdownIt("commonmark", {"html": False}).enable("table")
+markdown.block.ruler.before("html_block", "svg_block", svg_block, {"alt": ["paragraph"]})
+markdown.renderer.rules["svg_block"] = render_svg
 
 
 def render(request: Request, **context):
@@ -29,10 +34,12 @@ def library_router(require_owner) -> APIRouter:
             document = Library(state_path()).read(path)
         except LibraryNotFound as error:
             raise HTTPException(404, str(error)) from error
+        content = markdown.render(document.body)
         return render(
             request, document=document,
+            diagram_nonce=secrets.token_hex(16) if 'class="language-mermaid"' in content else None,
             show_title=not document.body.lstrip().startswith("# "),
-            content=Markup(markdown.render(document.body)),
+            content=Markup(content),
         )
 
     @router.get("/")

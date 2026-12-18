@@ -24,11 +24,15 @@ def anyio_backend():
 
 
 def test_diagram_rules_upgrade_only_the_original_guide(tmp_path):
-    from tobbyinbox.library import ORIGINAL_ROOT_RULES
+    from tobbyinbox.library import ORIGINAL_ROOT_RULES, SOURCE_ONLY_RULES
 
     guide = Library(tmp_path).root / "MAINTENANCE.md"
     current = guide.read_text()
     assert "`mermaid`" in current and "`<svg>`" in current
+    assert "renders both formats" in current
+    guide.write_text(SOURCE_ONLY_RULES)
+    Library(tmp_path)
+    assert guide.read_text() == current
     guide.write_text(ORIGINAL_ROOT_RULES)
     Library(tmp_path)
     assert guide.read_text() == current
@@ -150,3 +154,52 @@ async def test_mcp_files_once_and_finds_the_document_in_a_later_session(owner, t
         assert document["path"] == DOCUMENT
         opened = await client.call_tool("library.open", {"path": document["path"]})
         assert opened.structured_content["body"] == FILE["body"] + "\n"
+
+
+def test_static_svg_is_an_image_and_code_examples_stay_literal():
+    from base64 import b64decode
+    from tobbyinbox.library_web import markdown
+
+    source = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50 50">
+<title>A &amp; B</title>
+
+<circle cx="20" cy="20" r="5" fill="url(#shade)"/>
+</svg>"""
+    html = markdown.render(source + "\n\n**Next**")
+    assert '<img alt="A &amp; B" src="data:image/svg+xml;base64,' in html
+    assert b'<circle' in b64decode(html.split("base64,")[1].split('"')[0])
+    assert "<strong>Next</strong>" in html
+    assert "&lt;svg" in markdown.render(f"```svg\n{source}\n```")
+
+
+@pytest.mark.parametrize("source", [
+    '<svg onload="run()"></svg>',
+    '<svg><script>run()</script></svg>',
+    '<svg><foreignObject/></svg>',
+    '<svg><image href="https://example.org/a"/></svg>',
+    '<svg><path fill="url(https://example.org/b)"/></svg>',
+    '<svg><style>body {display:none}</style></svg>',
+    '<svg><path></svg>',
+    '<svg><text>incomplete',
+])
+def test_unsupported_svg_is_escaped(source):
+    from tobbyinbox.library_web import markdown
+
+    html = markdown.render(source)
+    assert "&lt;svg" in html and "<svg" not in html and "<img" not in html
+
+
+@pytest.mark.anyio
+async def test_mermaid_uses_local_sandbox_and_preserves_source(owner, tmp_path):
+    owner.auth = ("tobbyinbox", "test-token")
+    library = Library(tmp_path)
+    body = "```mermaid\nflowchart LR\nA --> B\n```"
+    library.file(**{**FILE, "body": body})
+    page = await owner.get("/library/" + DOCUMENT)
+    assert 'sandbox="allow-scripts"' in page.text
+    assert "allow-same-origin" not in page.text
+    assert "default-src &#39;none&#39;" in page.text
+    assert "/static/mermaid.min.js?v=" in page.text
+    assert "A --&gt; B" in page.text
+    assert library.read(DOCUMENT).body.strip() == body
+    assert "diagram-renderer" not in (await owner.get("/library/")).text

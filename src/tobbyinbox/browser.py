@@ -88,8 +88,7 @@ def agent_config(topic: str, session: str, *, viewer_socket: Path | None = None)
         "for the user's personal follow-ups and progress notes. Use the library tools "
         "to search for existing personal information before filing or updating a document. "
         "Before adding a diagram, use library.open to read MAINTENANCE.md for Mermaid "
-        "and inline SVG guidance. Include a text explanation because the Library currently "
-        "shows diagram source."
+        "and inline SVG guidance. The Library renders both formats. Include a text explanation."
     ) + sharing_prompt
     command = [
         sys.executable, "-m", "tobbyinbox.browser_mcp",

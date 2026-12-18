@@ -50,12 +50,11 @@ update the information. Keep documents current and put action items in To-dos.
 Each subject has a question-to-document map and its own filing rules. Start with
 [Personal Information](personal-information/README.md).
 """
-ROOT_RULES = ORIGINAL_ROOT_RULES + """
+DIAGRAM_RULES = """
 ## Diagrams
 
 Use a diagram when it makes a relationship or process easier to understand.
-Explain the main point in nearby text. The current Library viewer shows diagram
-source, so the document should make sense without a rendered graphic.
+Explain the main point in nearby text. {viewer}
 
 - For flows and sequences, use a fenced code block labeled `mermaid`.
 - For custom layouts, put a self-contained `<svg>` element directly in the
@@ -63,6 +62,12 @@ source, so the document should make sense without a rendered graphic.
 - Keep diagrams static. Omit scripts, event handlers, embedded HTML, external
   resources, clickable actions and Mermaid configuration directives.
 """
+SOURCE_ONLY_RULES = ORIGINAL_ROOT_RULES + DIAGRAM_RULES.format(
+    viewer="The current Library viewer shows diagram\nsource, so the document should make sense without a rendered graphic.",
+)
+ROOT_RULES = ORIGINAL_ROOT_RULES + DIAGRAM_RULES.format(
+    viewer="The Library renders both formats and shows source for unsupported diagrams.",
+)
 SUBJECT_RULES = """# Personal Information maintenance
 
 ## Purpose and scope
@@ -138,7 +143,7 @@ class Library:
             ):
                 path = self.root / relative
                 if relative == "MAINTENANCE.md" and path.is_file() and not path.is_symlink():
-                    if path.read_bytes() == ORIGINAL_ROOT_RULES.encode():
+                    if path.read_bytes() in (ORIGINAL_ROOT_RULES.encode(), SOURCE_ONLY_RULES.encode()):
                         atomic_write(path, text)
                 elif not path.exists():
                     atomic_write(path, text)

@@ -22,3 +22,36 @@ window.addEventListener("pageshow", (event) => {
 });
 
 window.addEventListener("tobbyinbox:navigated", refreshUnreadCounts);
+
+// Accept output only from the current document's isolated renderer.
+window.addEventListener("message", event => {
+  const frame = document.getElementById("diagram-renderer");
+  if (!frame || event.source !== frame.contentWindow) return;
+  const blocks = document.querySelectorAll(".document pre > code.language-mermaid");
+  if (event.data === "diagrams-ready") {
+    frame.contentWindow.postMessage(Array.from(blocks, block => block.textContent), "*");
+    return;
+  }
+  const { index, svg } = event.data || {};
+  if (!Number.isInteger(index) || !blocks[index] || typeof svg !== "string") return;
+  const block = blocks[index];
+  const image = new Image();
+  image.alt = "Mermaid diagram";
+  image.className = "mermaid-diagram";
+  image.onload = () => {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "Diagram source";
+    block.parentElement.before(image, details);
+    details.append(summary, block.parentElement);
+  };
+  image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+});
+
+// Start only after the message handler exists, including on workspace tab changes.
+function mountDiagrams() {
+  const template = document.getElementById("diagram-template");
+  if (template) template.replaceWith(template.content.cloneNode(true));
+}
+mountDiagrams();
+window.addEventListener("tobbyinbox:navigated", mountDiagrams);

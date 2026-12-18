@@ -65,9 +65,19 @@ Explain the main point in nearby text. {viewer}
 SOURCE_ONLY_RULES = ORIGINAL_ROOT_RULES + DIAGRAM_RULES.format(
     viewer="The current Library viewer shows diagram\nsource, so the document should make sense without a rendered graphic.",
 )
-ROOT_RULES = ORIGINAL_ROOT_RULES + DIAGRAM_RULES.format(
+RENDERING_RULES = ORIGINAL_ROOT_RULES + DIAGRAM_RULES.format(
     viewer="The Library renders both formats and shows source for unsupported diagrams.",
 )
+DIAGRAM_CONTRAST = (
+    "The workspace is dark, but the Library displays diagrams on a white background. "
+    "White lines disappear on white, and pale lines can be hard to see. "
+    "Use dark strokes, arrows and labels on white. If you draw a dark background "
+    "or fill, use light marks over it. Check each line and label against the color behind it."
+)
+ROOT_RULES = RENDERING_RULES + "\n## Diagram contrast\n\n" + DIAGRAM_CONTRAST + "\n"
+PREVIOUS_ROOT_GUIDES = {
+    guide.encode() for guide in (ORIGINAL_ROOT_RULES, SOURCE_ONLY_RULES, RENDERING_RULES)
+}
 SUBJECT_RULES = """# Personal Information maintenance
 
 ## Purpose and scope
@@ -143,7 +153,7 @@ class Library:
             ):
                 path = self.root / relative
                 if relative == "MAINTENANCE.md" and path.is_file() and not path.is_symlink():
-                    if path.read_bytes() in (ORIGINAL_ROOT_RULES.encode(), SOURCE_ONLY_RULES.encode()):
+                    if path.read_bytes() in PREVIOUS_ROOT_GUIDES:
                         atomic_write(path, text)
                 elif not path.exists():
                     atomic_write(path, text)

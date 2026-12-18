@@ -24,12 +24,16 @@ def anyio_backend():
 
 
 def test_diagram_rules_upgrade_only_the_original_guide(tmp_path):
-    from tobbyinbox.library import ORIGINAL_ROOT_RULES, SOURCE_ONLY_RULES
+    from tobbyinbox.library import ORIGINAL_ROOT_RULES, RENDERING_RULES, SOURCE_ONLY_RULES
 
     guide = Library(tmp_path).root / "MAINTENANCE.md"
     current = guide.read_text()
     assert "`mermaid`" in current and "`<svg>`" in current
     assert "renders both formats" in current
+    assert "White lines disappear on white" in current
+    guide.write_text(RENDERING_RULES)
+    Library(tmp_path)
+    assert guide.read_text() == current
     guide.write_text(SOURCE_ONLY_RULES)
     Library(tmp_path)
     assert guide.read_text() == current

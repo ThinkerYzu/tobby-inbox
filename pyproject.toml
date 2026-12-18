@@ -21,7 +21,7 @@ dependencies = [
     "PyYAML>=6,<7",
     "referencing>=0.35,<1",
     "python-multipart>=0.0.18,<1",
-    "r2d2box>=0.3,<0.4",
+    "r2d2box>=0.3.1,<0.4",
     "uvicorn>=0.30,<1",
     "websockets>=15,<19",
 ]
@@ -34,7 +34,7 @@ Issues = "https://github.com/ThinkerYzu/tobby-inbox/issues"
 tobbyinbox-scheduled-run = "tobbyinbox.scheduled_run:main"
 
 [project.optional-dependencies]
-browser = ["tabbraid==0.1.3"]
+browser = ["tabbraid==0.1.5"]
 test = [
     "anyio>=4,<5",
     "pytest>=8,<10",

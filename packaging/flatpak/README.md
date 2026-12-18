@@ -1,6 +1,6 @@
 # TobbyInbox Flatpak
 
-The x86-64 Linux bundle contains TobbyInbox 0.1.5, TabBraid 0.1.4, and the ai-crontab scheduler. On first launch it downloads and verifies the Claude Code binary. Run it from a terminal to sign in to Claude Code and see the local UI token.
+The x86-64 Linux bundle contains TobbyInbox, TabBraid, and the ai-crontab scheduler. Run TobbyInbox in a terminal to select a backend on first launch and see the local UI token.
 
 The desktop icon is an original elf-and-envelope illustration generated with OpenAI ImageGen. The PNG is installed under the app ID so the desktop entry and AppStream catalog use the same artwork.
 
@@ -29,7 +29,7 @@ The launcher also accepts TobbyInbox's `--port`, `--viewer-port`, and `--schedul
 
 ### Choose an agent backend
 
-A bundle built with `--local-agents` asks you to choose Claude Code or OpenCode on the first terminal launch. The choice applies to web chat and scheduled prompts. When you switch backends, existing chat transcripts remain visible and the new backend starts its own conversation. Saved browser-script jobs keep using TabBraid.
+The bundle asks you to choose Claude Code or OpenCode on the first terminal launch. The choice applies to web chat and scheduled prompts. When you switch backends, existing chat transcripts remain visible and the new backend starts its own conversation. Saved browser-script jobs keep using TabBraid.
 
 ```sh
 flatpak run io.github.ThinkerYzu.TobbyInbox --agent opencode
@@ -98,6 +98,12 @@ flatpak install --user flathub org.freedesktop.Sdk//25.08 org.freedesktop.Platfo
 
 The script prints the full path to `build/flatpak-artifacts/TobbyInbox-<version>-x86_64.flatpak`. It reads the version from the TobbyInbox wheel installed by the manifest. The script reuses its build cache, and the manifest installs hash-locked wheels inside the offline build sandbox.
 
+The GitHub release workflow packages the wheel built for PyPI and attaches the Flatpak to the tagged release after the smoke test passes. To build a release bundle from a wheel you already built, run:
+
+```sh
+./packaging/flatpak/build.sh --wheel dist/tobbyinbox-*.whl
+```
+
 For local testing, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and build the TobbyInbox wheel from the current checkout, including uncommitted changes.
 
 ```sh
@@ -106,7 +112,7 @@ For local testing, install [uv](https://docs.astral.sh/uv/getting-started/instal
 
 This writes `build/flatpak-artifacts/TobbyInbox-<version>-local-x86_64.flatpak`. The script updates the wheel lock in a temporary staging directory and keeps the other dependencies pinned. Both bundles use the same application ID, so installing either one updates the same local app.
 
-To build a bundle with OpenCode support before the dependency releases, put the OpenCode-capable `agent-proxy` and `r2d2box` checkouts next to the TobbyInbox checkout and run the following command from TobbyInbox.
+To test changes from local `agent-proxy` and `r2d2box` checkouts, put them next to the TobbyInbox checkout and run the following command from TobbyInbox.
 
 ```sh
 ./packaging/flatpak/build.sh --local-agents
@@ -115,17 +121,15 @@ flatpak install --user ./build/flatpak-artifacts/TobbyInbox-0.1.5-local-agents-x
 
 This mode packages the working trees of all three projects. The default build and `--from-source` use the pinned dependency wheels.
 
-To test TabBraid's parent transport before its next wheel release, supply a wheel that includes the parent relay.
+To test a local TabBraid build, supply its wheel.
 
 ```sh
 ./packaging/flatpak/build.sh --local-agents --tabbraid-wheel /path/to/tabbraid-WHEEL.whl
 ```
 
-With that build, Firefox uses a shared WebSocket when switching between Chat and Browser in the same tab. TabBraid still loads page files and media over the viewer port.
-
 To update either Python package, run `python3 packaging/flatpak/resolve-wheels.py TOBBYINBOX_VERSION TABBRAID_VERSION` and save its output as `packaging/flatpak/python-wheels.json`. To update Claude Code, verify the vendor's signed release manifest and update the version and `linux-x64` SHA-256 in the launcher. [Claude Code binary verification](https://code.claude.com/docs/en/setup#binary-integrity-and-code-signing)
 
-The bundled agent-proxy 0.3.2 reads chat transcripts from the `CLAUDE_CONFIG_DIR` set by the launcher. The launcher uses Claude Code's `IS_DEMO` option to skip terminal onboarding in the hidden web chat session. [Claude Code environment variables](https://code.claude.com/docs/en/env-vars)
+The bundled agent-proxy reads chat transcripts from the `CLAUDE_CONFIG_DIR` set by the launcher. The launcher uses Claude Code's `IS_DEMO` option to skip terminal onboarding in the hidden web chat session. [Claude Code environment variables](https://code.claude.com/docs/en/env-vars)
 
 ## Check a Flathub build
 

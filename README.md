@@ -124,12 +124,12 @@ Activate TobbyInbox's virtual environment and install the TabBraid binary from P
 
 ```sh
 . .venv/bin/activate
-python -m pip install --only-binary=tabbraid tabbraid==0.1.4
+python -m pip install --only-binary=tabbraid tabbraid==0.1.5
 ```
 
 To check the installation, run `command -v tabbraid`. If you installed from source, run `python -m pytest` in the checkout to include the TabBraid integration tests.
 
-You can also download the Linux wheel from the [TabBraid 0.1.4 release](https://github.com/ThinkerYzu/tabbraid/releases/tag/v0.1.4) and install it from the directory containing the file with `python -m pip install ./tabbraid-0.1.4-py3-none-manylinux_2_39_x86_64.whl`. See the [TabBraid host requirements](https://github.com/ThinkerYzu/tabbraid/blob/master/docs/build.md#build-a-viewer-wheel-for-uvx) for other platforms.
+You can also download the Linux wheel from the [TabBraid 0.1.5 release](https://github.com/ThinkerYzu/tabbraid/releases/tag/v0.1.5) and install it from the directory containing the file with `python -m pip install ./tabbraid-0.1.5-py3-none-manylinux_2_39_x86_64.whl`. See the [TabBraid host requirements](https://github.com/ThinkerYzu/tabbraid/blob/master/docs/build.md#build-a-viewer-wheel-for-uvx) for other platforms.
 
 The app finds `tabbraid` on PATH. To use a custom installation, set `TOBBYINBOX_TABBRAID` to its executable.
 
@@ -191,7 +191,7 @@ GitHub Actions builds a wheel and a source distribution for pull requests, pushe
 
 For the first PyPI release, add a [pending Trusted Publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/) for project `tobbyinbox`, owner `ThinkerYzu`, repository `tobby-inbox`, workflow `release.yml`, and environment `pypi`.
 
-Before tagging, update the version in `pyproject.toml` and confirm that all package dependencies resolve from PyPI. In GitHub Actions, wait for the build and distribution tests to pass on the release commit. Push a tag that matches the version, such as `v0.1.0` for version `0.1.0`. The tag workflow reruns the checks, publishes the tested artifacts to PyPI, and attaches them to a GitHub release. Check the workflow run for the status of both uploads.
+Before tagging, update the version in `pyproject.toml` and confirm that all package dependencies resolve from PyPI. Run the workflow manually on the release commit to build and test the x86-64 Flatpak without publishing. Push a tag that matches the version in `pyproject.toml`. The tag workflow tests the Python distributions, builds and checks the Flatpak using the same wheel, then publishes the wheel and source distribution to PyPI. It attaches all three files to the GitHub release.
 
 ## License
 

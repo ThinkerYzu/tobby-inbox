@@ -229,8 +229,8 @@
   },
   {
     "type": "file",
-    "url": "https://files.pythonhosted.org/packages/5a/cf/17d02cddd1e2caf1aaf4b56f12b81e32a0b46f01847e15c0b665d06e5aa9/tabbraid-0.1.4-py3-none-manylinux_2_39_x86_64.whl",
-    "sha256": "0dbc545c4eb8aac38e97208f15126cfd0cb4fca1293e017cab2adfef121b7f21",
+    "url": "https://files.pythonhosted.org/packages/86/30/0e772ee944e2471ca605c57087e9a19f2d02518464440265fe3d97b290a3/tabbraid-0.1.5-py3-none-manylinux_2_39_x86_64.whl",
+    "sha256": "bfe2441c91d00b9f6425b36f2c0fcd7039bbc8e9c3cb785c8aecb45429aeb395",
     "dest": "wheels"
   },
   {

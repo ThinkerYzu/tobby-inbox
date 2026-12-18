@@ -86,8 +86,8 @@
   },
   {
     "type": "file",
-    "url": "https://files.pythonhosted.org/packages/5a/cf/17d02cddd1e2caf1aaf4b56f12b81e32a0b46f01847e15c0b665d06e5aa9/tabbraid-0.1.4-py3-none-manylinux_2_39_x86_64.whl",
-    "sha256": "0dbc545c4eb8aac38e97208f15126cfd0cb4fca1293e017cab2adfef121b7f21"
+    "url": "https://files.pythonhosted.org/packages/86/30/0e772ee944e2471ca605c57087e9a19f2d02518464440265fe3d97b290a3/tabbraid-0.1.5-py3-none-manylinux_2_39_x86_64.whl",
+    "sha256": "bfe2441c91d00b9f6425b36f2c0fcd7039bbc8e9c3cb785c8aecb45429aeb395"
   },
   {
     "type": "file",
@@ -136,8 +136,8 @@
   },
   {
     "type": "file",
-    "url": "https://files.pythonhosted.org/packages/7a/6e/16508fa575fc75cae0ea13099c93a894e8a4542aeae451c7919fbcf527e2/r2d2box-0.3.0-py3-none-any.whl",
-    "sha256": "3d898f846845e3c78b55c57318a6af783edeccf3cae646f90c28fc4b38f26977"
+    "url": "https://files.pythonhosted.org/packages/3b/a2/b7a851346921d99552398b887f253bb67f16c5a4d16dfb5fa77898572419/r2d2box-0.3.1-py3-none-any.whl",
+    "sha256": "523be34603e526bcf79c651406a8e831581c7d5515209eeba610981465a4d551"
   },
   {
     "type": "file",
@@ -146,8 +146,8 @@
   },
   {
     "type": "file",
-    "url": "https://files.pythonhosted.org/packages/60/69/a4051aa056a21e19a1a8a88bc68e0f6164255b1e5f612954e612caddca89/thinkeryzu_agent_proxy-0.3.2-py3-none-any.whl",
-    "sha256": "04f63f6c85929fea5b38f75acebe31677bddb3ab72df522abc555c4cf10f1eb6"
+    "url": "https://files.pythonhosted.org/packages/8d/a5/87c86eb0066a7af06f378f0dc39c89facfbe4a42c1951dc3a248b35c6a2c/thinkeryzu_agent_proxy-0.3.3-py3-none-any.whl",
+    "sha256": "1fcff834b9196325653a75c9c1041e77c50e7de135c8e2873ff2e6d8c22fcdce"
   },
   {
     "type": "file",

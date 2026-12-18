@@ -2,11 +2,12 @@
 set -euo pipefail
 
 usage() {
-    printf 'Usage: %s [--from-source | --local-agents] [--tabbraid-wheel WHEEL] | [--flathub MANIFEST]\n' "$0"
+    printf 'Usage: %s [--from-source | --local-agents] [--tabbraid-wheel WHEEL] | [--wheel WHEEL] | [--flathub MANIFEST]\n' "$0"
     printf 'Build the pinned x86-64 Flatpak in build/flatpak-artifacts.\n'
     printf 'Use --from-source to package the checkout as a separate local bundle.\n'
     printf 'Use --local-agents to also include neighboring agent-proxy and r2d2box checkouts.\n'
     printf 'Add --tabbraid-wheel to a local source build to use a supplied TabBraid wheel.\n'
+    printf 'Use --wheel to package an already built TobbyInbox wheel as a release bundle.\n'
     printf 'Use --flathub to lint and build a supplied submission manifest.\n'
 }
 
@@ -26,7 +27,16 @@ case "$#" in
             *) invalid_usage ;;
         esac
         ;;
-    2) [[ "$option" == --flathub ]] || invalid_usage ;;
+    2)
+        case "$option" in
+            --wheel)
+                [[ -f "$2" && "${2##*/}" == tobbyinbox-*.whl ]] || invalid_usage
+                required_commands+=(flatpak-builder python3)
+                ;;
+            --flathub) ;;
+            *) invalid_usage ;;
+        esac
+        ;;
     3)
         [[ ( "$option" == --from-source || "$option" == --local-agents ) &&
            "$2" == --tabbraid-wheel && -f "$3" && "${3##*/}" == tabbraid-*.whl ]] || invalid_usage
@@ -91,8 +101,9 @@ bundle_tmp=$(mktemp -d "$artifact_dir/.bundle-XXXXXXXX")
 trap 'rm -rf -- "$bundle_tmp"' EXIT
 manifest_dir=$script_dir
 bundle_suffix=
+builder_options=()
 
-if [[ "$option" == --from-source || "$option" == --local-agents ]]; then
+if [[ -n "$option" ]]; then
     stage=$bundle_tmp/source
     manifest_dir=$stage/packaging/flatpak
     bundle_suffix=-local
@@ -100,7 +111,14 @@ if [[ "$option" == --from-source || "$option" == --local-agents ]]; then
     cp -R -- "$script_dir" "$manifest_dir"
     cp -- "$source_root/src/tobbyinbox/__main__.py" "$stage/src/tobbyinbox/"
     distributions=(tobbyinbox)
-    uv build --wheel "$source_root" --out-dir "$manifest_dir"
+    if [[ "$option" == --wheel ]]; then
+        cp -- "$2" "$manifest_dir/"
+        bundle_suffix=
+        # Hosted runners do not need the rofiles FUSE optimization.
+        builder_options+=(--disable-rofiles-fuse)
+    else
+        uv build --wheel "$source_root" --out-dir "$manifest_dir"
+    fi
     if [[ "$option" == --local-agents ]]; then
         for checkout in agent-proxy r2d2box; do
             if [[ ! -f "$source_root/../$checkout/pyproject.toml" ]]; then
@@ -142,7 +160,7 @@ lock.write_text(json.dumps(sources, indent=2) + "\n")
 PY
 fi
 
-flatpak-builder --force-clean --user --arch="$arch" \
+flatpak-builder --force-clean --user --arch="$arch" "${builder_options[@]}" \
     --state-dir="$build_root/flatpak-cache" --repo="$repo" \
     "$build_dir" "$manifest_dir/$app_id.yml"
 

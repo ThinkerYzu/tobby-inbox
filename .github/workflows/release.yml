@@ -124,9 +124,55 @@ jobs:
             --user "tobbyinbox:$TOBBYINBOX_ACCESS_TOKEN" http://127.0.0.1:18080/ > home.html
           grep -q TobbyInbox home.html
 
+  build-flatpak:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: distributions
+          path: ${{ runner.temp }}/dist
+      - name: Install Flatpak build tools and runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder dbus
+          # Flatpak's bubblewrap needs user namespaces on the hosted Ubuntu VM.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
+      - name: Build Flatpak from the release wheel
+        run: |
+          wheels=("$RUNNER_TEMP"/dist/tobbyinbox-*.whl)
+          test "${#wheels[@]}" -eq 1
+          test -f "${wheels[0]}"
+          dbus-run-session -- ./packaging/flatpak/build.sh --wheel "${wheels[0]}"
+      - name: Install and smoke-test Flatpak
+        run: |
+          bundles=(build/flatpak-artifacts/TobbyInbox-*-x86_64.flatpak)
+          test "${#bundles[@]}" -eq 1
+          bundle="${bundles[0]}"
+          test -f "$bundle"
+          version="${bundle##*/TobbyInbox-}"
+          version="${version%-x86_64.flatpak}"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            test "v$version" = "$GITHUB_REF_NAME"
+          fi
+          dbus-run-session -- flatpak install --user --noninteractive --bundle "$bundle"
+          dbus-run-session -- ./packaging/flatpak/smoke-test.sh "$version"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flatpak-x86_64
+          path: build/flatpak-artifacts/TobbyInbox-*-x86_64.flatpak
+          if-no-files-found: error
+
   publish-pypi:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: test-distributions
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [test-distributions, build-flatpak]
     runs-on: ubuntu-24.04
     environment:
       name: pypi
@@ -142,7 +188,7 @@ jobs:
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
 
   github-release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: publish-pypi
     runs-on: ubuntu-24.04
     permissions:
@@ -152,7 +198,11 @@ jobs:
         with:
           name: distributions
           path: dist
-      - name: Attach the published distributions to the GitHub release
+      - uses: actions/download-artifact@v8
+        with:
+          name: flatpak-x86_64
+          path: dist
+      - name: Attach the distributions and Flatpak to the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

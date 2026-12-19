@@ -3,6 +3,7 @@ from datetime import timedelta
 import json
 import os
 from functools import partial
+from pathlib import Path
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import shutil
 import subprocess
@@ -19,6 +20,7 @@ from tobbyinbox import scheduling as jobs
 from tobbyinbox.app import app, web_app
 from tobbyinbox.browser import profile_path
 from tobbyinbox.browser_mcp import scheduled_tool
+from tobbyinbox import scheduled_run
 from tobbyinbox.scheduled_run import flatpak_backend
 from tobbyinbox.scripts import ScriptRegistry
 
@@ -60,6 +62,147 @@ def test_scheduled_prompt_recovers_flatpak_backend_from_state(tmp_path, monkeypa
     hosted = mode.get("opencode_allow_hosted")
     assert os.environ["TOBBYINBOX_OPENCODE_ALLOW_HOSTED"] == ("1" if hosted else "0")
     assert os.environ.get("AGENTPROXY_OPENCODE_LOCAL_URL") == (None if hosted else url)
+
+
+def test_scheduled_prompt_selects_codex_without_claude_fallback(tmp_path, monkeypatch):
+    for name in ("XDG_CONFIG_HOME", "CODEX_HOME", "AGENTPROXY_CODEX_BIN", "CLAUDE_CONFIG_DIR"):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+    codex = str(tmp_path / "bin" / "codex")
+    private_config = tmp_path / "config"
+    settings = {"agent": "codex", "xdg": {"XDG_CONFIG_HOME": str(private_config)}, "executable": codex}
+    (tmp_path / "agent-backend.json").write_text(json.dumps(settings))
+    assert flatpak_backend(tmp_path) == ("codex", codex)
+    assert os.environ["CODEX_HOME"] == str(private_config / "codex")
+    assert os.environ["AGENTPROXY_CODEX_BIN"] == codex
+    assert "CLAUDE_CONFIG_DIR" not in os.environ
+
+    (tmp_path / "agent-backend.json").write_text(json.dumps({**settings, "agent": "gemini"}))
+    with pytest.raises(ValueError, match="Unknown agent backend 'gemini'"):
+        flatpak_backend(tmp_path)
+    (tmp_path / "agent-backend.json").write_text(json.dumps({**settings, "agent": None}))
+    assert flatpak_backend(tmp_path) == ("claude", codex)
+
+
+class StubProxy:
+    """Stands in for AgentProxy: records the start and replays scripted events."""
+
+    def __init__(self, events):
+        self.events = events
+        self.submitted = []
+        self.closed = False
+
+    async def submit(self, prompt, message_id):
+        self.submitted.append(prompt)
+
+    async def messages(self):
+        for event in self.events:
+            yield event
+
+    async def close(self):
+        self.closed = True
+
+
+def scheduler_server(tmp_path, monkeypatch):
+    # codex_result exports these; restore the environment after the test.
+    for name in ("AI_CRONTAB_ROOT", "AI_CRONTAB_RUN_ID"):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+    return {
+        "command": "ai-crontab", "args": ["mcp"],
+        "env": {"AI_CRONTAB_ROOT": str(tmp_path / "scheduler"), "AI_CRONTAB_RUN_ID": "r_codex"},
+    }
+
+
+@pytest.mark.anyio
+async def test_codex_scheduled_prompt_uses_only_the_scheduled_servers(tmp_path, monkeypatch):
+    jobs.scheduler_config(tmp_path)
+    started = []
+    proxy = StubProxy([
+        {"type": "text", "text": "Checking to-dos."}, {"type": "text", "text": "Added one."},
+        {"type": "turn_end", "outcome": "success"},
+    ])
+
+    async def start(config, *, tag):
+        started.append(config)
+        assert Path(config.cwd).is_dir()
+        return proxy
+
+    monkeypatch.setattr(scheduled_run.AgentProxy, "start", start)
+    text = await scheduled_run.codex_result(scheduler_server(tmp_path, monkeypatch), "Review renewals.")
+    assert text == "Checking to-dos.\n\nAdded one."
+    assert proxy.submitted == ["Review renewals."] and proxy.closed
+    config, = started
+    assert config.agent == "codex" and config.append_system_prompt == scheduled_run.RUN_INSTRUCTIONS
+    assert config.mcp_config is None and not Path(config.cwd).exists()
+    args = config.extra_args
+    settings = dict(args[i + 1].split("=", 1) for i in range(len(args) - 1) if args[i] == "-c")
+    servers = {key.split(".")[1] for key in settings if key.startswith("mcp_servers.")}
+    assert servers == {"tobbyinbox", "datasets", "ai_crontab"}
+    assert json.loads(settings["mcp_servers.ai_crontab.command"]) == "ai-crontab"
+    assert json.loads(settings["mcp_servers.datasets.args"]) == [
+        "-m", "tobbyinbox.database_mcp", str(tmp_path),
+    ]
+    assert json.loads(settings["mcp_servers.tobbyinbox.args"])[:3] == [
+        "-m", "tobbyinbox.scheduled_mcp", str(tmp_path),
+    ]
+    # The run identifiers reach the ai-crontab server by name, not on the command line.
+    assert os.environ["AI_CRONTAB_RUN_ID"] == "r_codex"
+    assert "AI_CRONTAB_RUN_ID" in json.loads(settings["mcp_servers.ai_crontab.env_vars"])
+    assert "r_codex" not in " ".join(args)
+    assert args[args.index("--sandbox") + 1] == "read-only"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("events, message", [
+    ([{"type": "input_request", "id": "q"}], "requested interactive input"),
+    ([{"type": "turn_end", "outcome": "error", "error": "usage limit"}], "usage limit"),
+    ([{"type": "text", "text": "partial"}], "exited before the scheduled turn finished"),
+])
+async def test_codex_scheduled_turn_failures(tmp_path, monkeypatch, events, message):
+    jobs.scheduler_config(tmp_path)
+    proxy = StubProxy(events)
+
+    async def start(config, *, tag):
+        return proxy
+
+    monkeypatch.setattr(scheduled_run.AgentProxy, "start", start)
+    with pytest.raises(RuntimeError, match=message):
+        await scheduled_run.codex_result(scheduler_server(tmp_path, monkeypatch), "Check.")
+    assert proxy.closed
+
+
+@pytest.mark.anyio
+async def test_signed_out_codex_reports_sign_in(tmp_path, monkeypatch):
+    from r2d2box.proxy import ProxyStartError
+
+    jobs.scheduler_config(tmp_path)
+
+    async def start(config, *, tag):
+        raise ProxyStartError("codex is signed in with no account, not ChatGPT")
+
+    monkeypatch.setattr(scheduled_run.AgentProxy, "start", start)
+    with pytest.raises(RuntimeError, match="not signed in with a ChatGPT account.*--sign-in"):
+        await scheduled_run.codex_result(scheduler_server(tmp_path, monkeypatch), "Check.")
+
+
+@pytest.mark.anyio
+async def test_sigterm_cancels_an_unattended_run():
+    import signal
+
+    closed = asyncio.Event()
+
+    async def run():
+        try:
+            await asyncio.sleep(30)
+        finally:
+            closed.set()
+
+    loop = asyncio.get_running_loop()
+    loop.call_later(0.05, os.kill, os.getpid(), signal.SIGTERM)
+    with pytest.raises(RuntimeError, match="stopped before it finished"):
+        await scheduled_run.cancellable(run())
+    assert closed.is_set()
 
 
 @pytest.mark.anyio

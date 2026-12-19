@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import sys
 from tempfile import TemporaryDirectory, TemporaryFile
 
@@ -13,7 +14,9 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from r2d2box import AgentConfig, AgentProxy
 
-from tobbyinbox.browser import opencode_args, profile_path, tabbraid_command, write_opencode_config
+from tobbyinbox.browser import (
+    codex_args, opencode_args, profile_path, tabbraid_command, write_opencode_config,
+)
 
 from tobbyinbox.scheduling import BrowserJob
 from tobbyinbox.scripts import ScriptRegistry, run_script
@@ -124,6 +127,14 @@ def flatpak_backend(state: Path) -> tuple[str, str | None]:
         else:
             os.environ.pop("AGENTPROXY_OPENCODE_LOCAL_URL", None)
         return "opencode", executable
+    if settings["agent"] == "codex":
+        # The same per-instance home as the launcher, so the run uses this instance's sign-in.
+        os.environ["CODEX_HOME"] = str(Path(os.environ["XDG_CONFIG_HOME"]) / "codex")
+        os.environ["AGENTPROXY_CODEX_BIN"] = executable
+        return "codex", executable
+    # A launcher that was never told a backend saves no name and runs Claude.
+    if settings["agent"] not in (None, "claude"):
+        raise ValueError(f"Unknown agent backend {settings['agent']!r}")
     os.environ["CLAUDE_CONFIG_DIR"] = str(Path(os.environ["XDG_CONFIG_HOME"]) / "claude-code")
     os.environ["DISABLE_AUTOUPDATER"] = "1"
     return "claude", executable
@@ -154,25 +165,91 @@ async def opencode_result(mcp: dict, prompt: str) -> str:
         proxy = await AgentProxy.start(AgentConfig(
             agent="opencode", cwd=work, extra_args=opencode_args(),
         ), tag="scheduled run")
-        try:
-            await proxy.submit(prompt, "scheduled")
-            text = []
-            async for event in proxy.messages():
-                match event["type"]:
-                    case "text":
-                        text.append(event["text"])
-                    case "turn_end":
-                        if event["outcome"] == "success":
-                            return "".join(text)
-                        raise RuntimeError(event.get("error") or "The OpenCode turn did not complete.")
-                    case "error":
-                        raise RuntimeError(event.get("error") or "OpenCode reported an error.")
-                    case "input_request":
-                        raise RuntimeError("The scheduled OpenCode turn requested interactive input.")
-            raise RuntimeError("OpenCode exited before the scheduled turn finished.")
-        finally:
-            await proxy.close()
+        return await unattended_turn(proxy, prompt, "OpenCode")
 
+
+CODEX_SIGN_IN_RESULT = (
+    "Codex is not signed in with a ChatGPT account. Quit TobbyInbox, then run it in a "
+    "terminal with --sign-in to sign in again. The scheduled prompt did not run."
+)
+
+
+async def codex_result(mcp: dict, prompt: str) -> str:
+    """Run one scheduled prompt in a new Codex thread and return its reply text.
+
+    Codex may act only through the workspace, dataset and ai-crontab MCP servers.
+    Raises RuntimeError with a user-facing reason when Codex is signed out, asks
+    for input or ends the turn without success.
+    """
+    state = Path(mcp["env"]["AI_CRONTAB_ROOT"]).parent
+    datasets = dataset_server(state)
+    workspace = workspace_server(state)
+    # codex_args forwards variable names, not values, so the run identifiers
+    # the ai-crontab server needs must be in this process's environment.
+    os.environ.update(mcp["env"])
+    with TemporaryDirectory(prefix="tobbyinbox-scheduled-") as temporary:
+        try:
+            proxy = await AgentProxy.start(AgentConfig(
+                agent="codex", cwd=Path(temporary), append_system_prompt=RUN_INSTRUCTIONS,
+                extra_args=codex_args({
+                    "tobbyinbox": [workspace["command"], *workspace["args"]],
+                    "datasets": [datasets["command"], *datasets["args"]],
+                    "ai_crontab": [mcp["command"], *mcp["args"]],
+                }),
+            ), tag="scheduled run")
+        except Exception as error:
+            if "not ChatGPT" in str(error):
+                raise RuntimeError(CODEX_SIGN_IN_RESULT) from error
+            raise
+        # Codex sends each finished message as one text event; keep them apart.
+        return await unattended_turn(proxy, prompt, "Codex", separator="\n\n")
+
+
+async def unattended_turn(proxy: AgentProxy, prompt: str, backend: str, *, separator: str = "") -> str:
+    """Submit one prompt, collect its text until the turn ends, then close the proxy.
+
+    Text events are joined with `separator`. A request for input fails the run,
+    because nobody can answer it.
+    """
+    try:
+        await proxy.submit(prompt, "scheduled")
+        text = []
+        async for event in proxy.messages():
+            match event["type"]:
+                case "text":
+                    text.append(event["text"])
+                case "turn_end":
+                    if event["outcome"] == "success":
+                        return separator.join(text)
+                    raise RuntimeError(event.get("error") or f"The {backend} turn did not complete.")
+                case "error":
+                    raise RuntimeError(event.get("error") or f"{backend} reported an error.")
+                case "input_request":
+                    raise RuntimeError(f"The scheduled {backend} turn requested interactive input.")
+        raise RuntimeError(f"{backend} exited before the scheduled turn finished.")
+    finally:
+        await proxy.close()
+
+
+async def cancellable(run) -> str:
+    """Await `run`, cancelling it on SIGTERM so its agent and temporary files are cleaned up.
+
+    ai-crontab ends a run that overruns its deadline by signalling the worker's
+    process group. The default SIGTERM action would exit before any cleanup.
+    """
+    task = asyncio.current_task()
+    loop = asyncio.get_running_loop()
+    loop.add_signal_handler(signal.SIGTERM, task.cancel)
+    try:
+        return await run
+    except asyncio.CancelledError:
+        task.uncancel()
+        raise RuntimeError("The scheduled run was stopped before it finished.") from None
+    finally:
+        loop.remove_signal_handler(signal.SIGTERM)
+
+
+AGENT_RESULTS = {"opencode": (opencode_result, "OpenCode"), "codex": (codex_result, "Codex")}
 
 
 def main() -> int:
@@ -191,13 +268,14 @@ def main() -> int:
         except (OSError, ValueError, TypeError, KeyError) as error:
             output(f"Could not load the Flatpak agent settings: {error}", error=True)
             return 0
-        if agent == "opencode":
+        if agent in AGENT_RESULTS:
+            run, backend = AGENT_RESULTS[agent]
             try:
                 message = json.loads(sys.stdin.readline())["message"]
                 prompt = "\n".join(part["text"] for part in message["content"] if part["type"] == "text")
-                output(asyncio.run(opencode_result(mcp, prompt)))
+                output(asyncio.run(cancellable(run(mcp, prompt))))
             except Exception as error:
-                output(str(error) or "The scheduled OpenCode prompt did not complete.", error=True)
+                output(str(error) or f"The scheduled {backend} prompt did not complete.", error=True)
             return 0
         claude = executable or shutil.which("claude", path=cfg.run_path)
         if not claude:

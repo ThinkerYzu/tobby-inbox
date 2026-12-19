@@ -243,6 +243,9 @@ def main() -> None:
     args = parser.parse_args()
     data = Path(os.environ["XDG_DATA_HOME"])
     os.environ.setdefault("TOBBYINBOX_STATE_DIR", str(data / "tobbyinbox"))
+    if args.max_concurrent_runs is not None:
+        # First-time scheduler configuration captures PATH before backend setup.
+        os.environ["PATH"] = os.pathsep.join((str(Path(sys.executable).parent), os.environ["PATH"]))
     if handle_maintenance(parser, args):
         return
 

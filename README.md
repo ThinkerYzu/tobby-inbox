@@ -163,7 +163,7 @@ Scheduled prompts can browse with your signed-in Main profile, run and save scri
 
 By default, the TobbyInbox server runs a scheduler tick at startup and every 10 minutes while the server is running. This uses the ai-crontab bundled with TobbyInbox. You can select this explicitly with `python -m tobbyinbox --scheduler bundled`.
 
-Automatic ticks start **one run at a time** by default. Other due tasks wait for a later tick. Start with `python -m tobbyinbox --max-concurrent-runs 3` to allow three concurrent runs. The setting persists for bundled and external ticks. Use `--max-concurrent-runs 1` to restore the default. Upgrades preserve any existing explicit limit. **Run now** bypasses this limit, but a task already running cannot start again. Only one run can use the shared browser profile at a time.
+Automatic ticks start **one run at a time** by default. Other due tasks wait for a later tick. Run `python -m tobbyinbox --max-concurrent-runs 3` to allow three concurrent runs. The command saves the limit and exits without starting TobbyInbox. The next tick uses the new limit. The setting persists for bundled and external ticks. Use `--max-concurrent-runs 1` to restore the default. Upgrades preserve any existing explicit limit. **Run now** bypasses this limit, but a task already running cannot start again. Only one run can use the shared browser profile at a time.
 
 To drive ticks with a separately installed ai-crontab, start TobbyInbox with `python -m tobbyinbox --scheduler external`. For an ASGI launcher, set `TOBBYINBOX_SCHEDULER=bundled` or `TOBBYINBOX_SCHEDULER=external` in the server environment. To tick from system cron every 10 minutes, add an entry like this with absolute paths for your installation:
 

@@ -1,6 +1,9 @@
 import argparse
 from contextlib import ExitStack
 import os
+from pathlib import Path
+import runpy
+import sys
 
 import pytest
 
@@ -61,20 +64,35 @@ def test_explicit_busy_port_exits_before_printing_token(capsys):
     assert output.out == ""
 
 
-def test_cli_saves_scheduler_limit(tmp_path, monkeypatch):
-    from tobbyinbox.scheduling import scheduler_config
+@pytest.mark.parametrize("flatpak", [False, True])
+def test_cli_saves_scheduler_limit_and_exits(tmp_path, monkeypatch, capsys, flatpak):
+    from ai_crontab import config
 
     monkeypatch.setenv("TOBBYINBOX_STATE_DIR", str(tmp_path))
-    for key in ("TOBBYINBOX_APP_ORIGIN", "TOBBYINBOX_VIEWER_ORIGIN", "TOBBYINBOX_LOGIN_ID"):
-        monkeypatch.setenv(key, "")
-    monkeypatch.setenv("TOBBYINBOX_LOGIN_ID", "tobbyinbox")
-    monkeypatch.setenv("TOBBYINBOX_SCHEDULER", "bundled")
+    monkeypatch.setattr(sys, "argv", ["tobbyinbox", "--max-concurrent-runs", "3"])
+    monkeypatch.setattr(launcher, "serve", lambda *a, **kw: pytest.fail("Unexpected server start"))
+    if flatpak:
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+        monkeypatch.setenv("PATH", os.defpath)
+        monkeypatch.setenv("TOBBYINBOX_ACCESS_TOKEN", "invalid token")
+        monkeypatch.setitem(sys.modules, "tobbyinbox_server", launcher)
+        script = Path(__file__).resolve().parents[1] / "packaging/flatpak/launcher.py"
+        runpy.run_path(str(script), run_name="__main__")
+    else:
+        launcher.main()
+    assert capsys.readouterr().out.strip() == "Maximum concurrent scheduled runs: 3"
+    cfg = config.load(tmp_path / "scheduler")
+    assert cfg.max_concurrent_runs == 3
+    if flatpak:
+        assert cfg.run_path.split(os.pathsep)[0] == str(Path(sys.executable).parent)
+    assert not (tmp_path / "agent-backend.json").exists()
+
+
+def test_scheduler_limit_rejects_invalid_or_conflicting_options():
     parser = argparse.ArgumentParser()
     launcher.add_server_arguments(parser)
     for invalid in ("0", "-2", "1.5"):
         with pytest.raises(SystemExit):
             parser.parse_args(["--max-concurrent-runs", invalid])
-    monkeypatch.setattr(launcher.uvicorn.Server, "run", lambda *a, **kw: None)
-    args = parser.parse_args(["--scheduler", "external", "--max-concurrent-runs", "3"])
-    launcher.serve(parser, args, generated_token="unused")
-    assert scheduler_config().max_concurrent_runs == 3
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--max-concurrent-runs", "3", "--reset-personal-data"])

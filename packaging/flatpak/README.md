@@ -27,7 +27,7 @@ At launch, TobbyInbox checks the Claude CLI for a missing or expired sign-in. In
 
 The launcher also accepts TobbyInbox's `--port`, `--viewer-port`, and `--scheduler` options. Keep the app running for its bundled scheduler to tick.
 
-Automatic scheduling defaults to one run at a time. To allow three, launch with `flatpak run io.github.ThinkerYzu.TobbyInbox --max-concurrent-runs 3`. The setting persists until changed. Use `--max-concurrent-runs 1` to restore the default. Manual **Run now** bypasses this limit.
+Automatic scheduling defaults to one run at a time. To allow three, run `flatpak run io.github.ThinkerYzu.TobbyInbox --max-concurrent-runs 3`. The command saves the limit and exits without starting TobbyInbox. The next tick uses the new limit. The setting persists until changed. Use `--max-concurrent-runs 1` to restore the default. Manual **Run now** bypasses this limit.
 
 ### Choose an agent backend
 

@@ -3,7 +3,8 @@ set -euo pipefail
 
 app_id=io.github.ThinkerYzu.TobbyInbox
 python=/app/venv/bin/python
-run=(flatpak run --user --no-documents-portal)
+# Without --die-with-parent, stopping flatpak run would leave the sandboxed server running.
+run=(flatpak run --user --no-documents-portal --die-with-parent)
 version=${1:?Usage: smoke-test.sh VERSION}
 token=flatpak-release-test
 work_dir=$(mktemp -d)
@@ -35,7 +36,23 @@ assert AgentConfig(agent="opencode").agent == "opencode"
 sys.path.insert(0, "/app/bin")
 launcher = runpy.run_path("/app/bin/tobbyinbox-flatpak")
 assert launcher["supports_opencode"](), "The launcher cannot use the bundled OpenCode backend"
+assert launcher["supports_codex"](), "The launcher cannot use the bundled Codex backend"
+menu = [(number, agent) for number, agent, _ in launcher["AGENT_MENU"]]
+assert menu == [("1", "claude"), ("2", "opencode"), ("3", "codex")], menu
 PYTHON
+
+# A saved backend this bundle cannot run must stop the launch before any
+# download and leave the saved preferences untouched.
+"${run[@]}" --command=/bin/sh "$app_id" -c '
+    state=$(mktemp -d)
+    printf "{\"agent\": \"retired\"}" > "$state/agent-backend.json"
+    if TOBBYINBOX_STATE_DIR=$state tobbyinbox-flatpak < /dev/null > "$state/out" 2>&1; then
+        echo "The launcher accepted an unknown saved backend" >&2; exit 1
+    fi
+    grep -q "unavailable in this bundle" "$state/out"
+    test "$(cat "$state/agent-backend.json")" = "{\"agent\": \"retired\"}"
+    rm -rf -- "$state"
+'
 
 "${run[@]}" --command="$python" \
     --env=TOBBYINBOX_ACCESS_TOKEN="$token" \

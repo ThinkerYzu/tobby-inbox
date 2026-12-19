@@ -356,3 +356,40 @@ async def test_agent_discovers_and_uses_schedule_tools(tmp_path):
         })
         assert filed.structured_content["path"] == "personal-information/renewal.md"
         assert jobs.inbox_state(cfg)[1:] == (set(), 1)
+
+
+def test_upgrade_run_limit_preserves_settings_and_recovers_from_failure(tmp_path, monkeypatch):
+    root = tmp_path / "scheduler"
+    root.mkdir()
+    path = root / "config.toml"
+    old = b'# max_concurrent_runs was unset\nmodel = "test"\nrun_path = "/bin"\n'
+    path.write_bytes(old)
+    with monkeypatch.context() as patch:
+        def fail_replace(*args):
+            raise OSError("interrupted")
+        patch.setattr(os, "replace", fail_replace)
+        with pytest.raises(OSError, match="interrupted"):
+            jobs.scheduler_config(tmp_path)
+    assert path.read_bytes() == old
+    assert jobs.scheduler_config(tmp_path).max_concurrent_runs == 1
+    assert path.read_bytes() == b"max_concurrent_runs = 1\n" + old
+    path.write_bytes(old + b'max_concurrent_runs = 3 # manual\n')
+    assert jobs.scheduler_config(tmp_path).max_concurrent_runs == 3
+    jobs.scheduler_config(tmp_path, max_concurrent_runs=2)
+    assert path.read_bytes() == old + b'max_concurrent_runs = 2 # manual\n'
+    assert config.load(root).max_concurrent_runs == 2
+    assert jobs.scheduler_config(tmp_path).max_concurrent_runs == 2
+
+
+@pytest.mark.parametrize("limit", [None, 3])
+def test_tick_respects_saved_limit(tmp_path, limit):
+    from ai_crontab.tick import tick
+
+    cfg = jobs.scheduler_config(tmp_path, max_concurrent_runs=limit)
+    for i in range(4):
+        jobs.create_task(cfg, f"Task {i}", "* * * * *", "Check.")
+    now = config.utcnow() + timedelta(minutes=2)
+    with core.open_store(cfg) as store:
+        launched = tick(config.load(cfg.root), store, now=now, spawn=lambda *_: None)
+        assert len(launched) == (limit or 1)
+        assert len(list(store.due_tasks(now))) == 4 - len(launched)

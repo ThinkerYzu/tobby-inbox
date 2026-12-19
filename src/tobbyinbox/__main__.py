@@ -27,6 +27,13 @@ def login_id_argument(value: str) -> str:
     return value
 
 
+def run_limit(value: str) -> int:
+    limit = int(value)
+    if limit < 1:
+        raise argparse.ArgumentTypeError("Choose at least one concurrent run.")
+    return limit
+
+
 def add_server_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--login-id", type=login_id_argument, default=os.environ.get("TOBBYINBOX_LOGIN_ID", "tobbyinbox"),
@@ -54,6 +61,10 @@ def add_server_arguments(parser: argparse.ArgumentParser) -> None:
     maintenance.add_argument(
         "--reset-personal-data", action="store_true",
         help="Clear agent datasets, profiles, conversations, to-dos, schedules, results and notifications, then exit",
+    )
+    parser.add_argument(
+        "--max-concurrent-runs", type=run_limit, metavar="N",
+        help="Save the maximum number of concurrent automatic runs (default 1).",
     )
     parser.add_argument(
         "--scheduler", choices=SCHEDULER_MODES,
@@ -137,6 +148,15 @@ def serve(parser: argparse.ArgumentParser, args: argparse.Namespace, *, generate
         os.environ["TOBBYINBOX_LOGIN_ID"] = args.login_id
         if args.scheduler is not None:
             os.environ["TOBBYINBOX_SCHEDULER"] = args.scheduler
+        if args.max_concurrent_runs is not None:
+            from tobbyinbox import scheduling
+
+            if not hasattr(scheduling, "configure_run_limit"):
+                parser.error("The run limit requires a newer TobbyInbox bundle.")
+            try:
+                scheduling.scheduler_config(max_concurrent_runs=args.max_concurrent_runs)
+            except (OSError, ValueError) as error:
+                parser.error(str(error))
         config = uvicorn.Config(
             "tobbyinbox.app:app", host=host, port=app_port,
             ws="websockets-sansio", proxy_headers=not infer_host, access_log=False, log_level="warning",

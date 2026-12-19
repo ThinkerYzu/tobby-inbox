@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import asynccontextmanager, closing, suppress
 from dataclasses import asdict, dataclass
+import fcntl
 import json
 import logging
 import os
@@ -12,6 +13,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tomllib
 from tempfile import NamedTemporaryFile
 
 from ai_crontab import config, core, model
@@ -45,21 +47,50 @@ class BrowserJob:
         return None
 
 
-def scheduler_config(state: Path | None = None) -> config.Config:
+def configure_run_limit(root: Path, limit: int | None) -> None:
+    """Upgrade older scheduler files without changing unrelated TOML settings."""
+    if limit is not None and limit < 1:
+        raise ValueError("The scheduled run limit must be positive.")
+    path = root / "config.toml"
+    with (root / ".config.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if path.exists():
+            text = path.read_bytes().decode("utf-8")
+        else:
+            worker = Path(sys.executable).with_name("tobbyinbox-scheduled-run")
+            text = (f"claude_bin = {json.dumps(str(worker))}\n"
+                    f"run_path = {json.dumps(os.environ.get('PATH', os.defpath))}\n")
+        settings = tomllib.loads(text)
+        key = "max_concurrent_runs"
+        if key in settings and (limit is None or settings[key] == limit):
+            return
+        value = limit if limit is not None else 1
+        if key in settings:
+            text = re.sub(
+                r"""(?m)^([ \t]*(?:max_concurrent_runs|"max_concurrent_runs"|'max_concurrent_runs')[ \t]*=[ \t]*)[^#\s]+""",
+                lambda match: match[1] + str(value), text, count=1,
+            )
+        else:
+            text = f"{key} = {value}\n" + text
+        if tomllib.loads(text) != {**settings, key: value}:
+            raise ValueError("Could not safely update the scheduler run limit.")
+        with NamedTemporaryFile(mode="wb", dir=root, delete=False) as temporary:
+            try:
+                temporary.write(text.encode("utf-8"))
+                temporary.flush()
+                os.fsync(temporary.fileno())
+                os.replace(temporary.name, path)
+            finally:
+                Path(temporary.name).unlink(missing_ok=True)
+
+
+def scheduler_config(state: Path | None = None, *, max_concurrent_runs: int | None = None) -> config.Config:
     root = (state or state_path()) / "scheduler"
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = root / "config.toml"
-    if not path.exists():
-        worker = Path(sys.executable).with_name("tobbyinbox-scheduled-run")
-        with NamedTemporaryFile(mode="w", dir=root, delete=False) as temporary:
-            temporary.write(f"claude_bin = {json.dumps(str(worker))}\n")
-            temporary.write(f"run_path = {json.dumps(os.environ.get('PATH', os.defpath))}\n")
-        try:
-            os.link(temporary.name, path)
-        except FileExistsError:
-            pass
-        finally:
-            Path(temporary.name).unlink()
+    if (max_concurrent_runs is not None or not path.exists()
+            or "max_concurrent_runs" not in tomllib.loads(path.read_text(encoding="utf-8"))):
+        configure_run_limit(root, max_concurrent_runs)
     return config.load(root)
 
 

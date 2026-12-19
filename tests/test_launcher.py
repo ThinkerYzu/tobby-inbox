@@ -59,3 +59,22 @@ def test_explicit_busy_port_exits_before_printing_token(capsys):
     output = capsys.readouterr()
     assert f"Cannot start the viewer on 127.0.0.1:{port}" in output.err
     assert output.out == ""
+
+
+def test_cli_saves_scheduler_limit(tmp_path, monkeypatch):
+    from tobbyinbox.scheduling import scheduler_config
+
+    monkeypatch.setenv("TOBBYINBOX_STATE_DIR", str(tmp_path))
+    for key in ("TOBBYINBOX_APP_ORIGIN", "TOBBYINBOX_VIEWER_ORIGIN", "TOBBYINBOX_LOGIN_ID"):
+        monkeypatch.setenv(key, "")
+    monkeypatch.setenv("TOBBYINBOX_LOGIN_ID", "tobbyinbox")
+    monkeypatch.setenv("TOBBYINBOX_SCHEDULER", "bundled")
+    parser = argparse.ArgumentParser()
+    launcher.add_server_arguments(parser)
+    for invalid in ("0", "-2", "1.5"):
+        with pytest.raises(SystemExit):
+            parser.parse_args(["--max-concurrent-runs", invalid])
+    monkeypatch.setattr(launcher.uvicorn.Server, "run", lambda *a, **kw: None)
+    args = parser.parse_args(["--scheduler", "external", "--max-concurrent-runs", "3"])
+    launcher.serve(parser, args, generated_token="unused")
+    assert scheduler_config().max_concurrent_runs == 3

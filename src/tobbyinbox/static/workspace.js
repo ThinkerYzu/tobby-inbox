@@ -1,3 +1,25 @@
+let browserStatusRequest;
+async function refreshBrowserReminder() {
+  const reminder = document.getElementById("browser-reminder");
+  if (!reminder || document.hidden) return;
+  browserStatusRequest?.abort();
+  const request = new AbortController();
+  browserStatusRequest = request;
+  try {
+    const response = await fetch("/browser/status", { cache: "no-store", signal: request.signal });
+    if (!response.ok) return;
+    const status = await response.json();
+    if (!request.signal.aborted) reminder.hidden = !status.can_close;
+  } catch {
+    // Preserve the server-rendered state until the next successful check.
+  }
+}
+
+window.addEventListener("focus", refreshBrowserReminder);
+window.addEventListener("pageshow", refreshBrowserReminder);
+document.addEventListener("visibilitychange", refreshBrowserReminder);
+setInterval(refreshBrowserReminder, 15000);
+
 async function refreshUnreadCounts() {
   try {
     const response = await fetch("/schedule/counts", { cache: "no-store" });

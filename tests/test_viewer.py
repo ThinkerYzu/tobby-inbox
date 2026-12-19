@@ -176,7 +176,8 @@ async def test_done_releases_viewer_and_link_reopens_live_runtime(origins, upstr
                 assert '<a href="/browser" aria-current="page">Browser' in browser_tab.text
                 assert f'action="{link}/done"' in browser_tab.text
                 assert 'title="TabBraid browser"' in browser_tab.text
-                assert '/browser/finish' not in (await client.get("/")).text
+                assert 'id="browser-reminder" hidden' in (await client.get("/")).text
+                assert (await client.get("/browser/status")).json() == {"can_close": False}
                 lease = viewer.shared.session.relay_token
                 assert (await client.post(
                     link + "/done", data={"lease": lease}, headers={"Origin": VIEWER_ORIGIN},
@@ -245,13 +246,16 @@ async def test_close_browser_returns_to_chat_before_cleanup(origins, upstream, m
                 page = await client.get("/")
                 assert 'method="post" action="/browser/finish"' in page.text
                 assert 'Close browser</button>' in page.text
+                assert 'id="browser-reminder">' in page.text
+                assert (await client.get("/browser/status")).json() == {"can_close": True}
                 response = await client.post("/browser/finish", headers={"Origin": APP_ORIGIN})
                 assert response.status_code == 303 and response.headers["location"] == "/"
                 await started.wait()
                 assert viewer.reserved and session.closed.is_set()
                 page = await client.get("/")
                 assert page.status_code == 200
-                assert '/browser/finish' not in page.text
+                assert 'id="browser-reminder" hidden' in page.text
+                assert (await client.get("/browser/status")).json() == {"can_close": False}
             prompting = asyncio.create_task(chat_prompt("inbox", "main", "Hello", None))
             await asyncio.sleep(0)
             assert not prompting.done() and not handed_off.is_set()
@@ -260,4 +264,5 @@ async def test_close_browser_returns_to_chat_before_cleanup(origins, upstream, m
             await viewer.wait_for_close()
         assert await prompting == "Hello"
         assert handed_off.is_set() and not viewer.reserved
-        assert '/browser/finish' not in (await client.get("/")).text
+        assert 'id="browser-reminder" hidden' in (await client.get("/")).text
+        assert (await client.get("/browser/status")).json() == {"can_close": False}

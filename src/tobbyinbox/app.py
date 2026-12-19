@@ -159,6 +159,16 @@ web_app.include_router(todos_router(require_owner))
 web_app.include_router(library_router(require_owner))
 
 
+def can_close_browser() -> bool:
+    session = viewer.current if not viewer.shared else None
+    return session is not None and not session.closed.is_set()
+
+
+@web_app.get("/browser/status", dependencies=[Depends(require_owner)])
+async def browser_status() -> JSONResponse:
+    return JSONResponse({"can_close": can_close_browser()}, headers={"Cache-Control": "no-store"})
+
+
 @web_app.get("/", dependencies=[Depends(require_owner)])
 async def inbox(request: Request) -> HTMLResponse:
     name = unquote(request.cookies.get(SESSION_COOKIE, MAIN_SESSION))
@@ -168,11 +178,10 @@ async def inbox(request: Request) -> HTMLResponse:
             (info for info in await chat.host.list_sessions(CHAT_TOPIC) if info.session == name),
             None,
         )
-    standalone = viewer.current if not viewer.shared else None
     return render_workspace(
         request, "chat.html",
         {"chat_session": selected.session if selected else MAIN_SESSION,
-         "can_close_browser": standalone is not None and not standalone.closed.is_set(),
+         "can_close_browser": can_close_browser(),
          "selected": selected, "chat_opening_prompt": CHAT_OPENING_PROMPT},
     )
 

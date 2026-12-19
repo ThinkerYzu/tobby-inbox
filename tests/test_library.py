@@ -179,6 +179,12 @@ async def test_mcp_files_once_and_finds_the_document_in_a_later_session(owner, t
         assert document["path"] == DOCUMENT
         opened = await client.call_tool("library.open", {"path": document["path"]})
         assert opened.structured_content["body"] == FILE["body"] + "\n"
+        deleted = await client.call_tool("library.delete", {"path": DOCUMENT})
+        assert not deleted.is_error, deleted
+        assert deleted.structured_content == {"deleted": DOCUMENT}
+        assert (await client.call_tool("library.delete", {"path": DOCUMENT})).is_error
+    assert (await owner.get("/library/" + DOCUMENT)).status_code == 404
+    assert "community-center-pass.md" not in (await owner.get("/library/" + MAP)).text
 
 
 def test_static_svg_is_an_image_and_code_examples_stay_literal():
@@ -256,3 +262,49 @@ async def test_user_rules_editor_and_agent_share_preferences(owner, tmp_path):
     assert conflict.status_code == 409
     assert "File by year." in conflict.text and "File by month." in conflict.text
     assert Library(tmp_path).read(USER_RULES).body == "File by month."
+
+
+def test_delete_removes_document_and_preserves_other_links(tmp_path):
+    library = Library(tmp_path)
+    library.file(**FILE)
+    other = library.file("index", "Index", "Links", "Where?", "[Pass](community-center-pass.md)")
+    library.delete(DOCUMENT)
+    assert not (library.root / DOCUMENT).exists()
+    assert not library.search("membership")
+    assert "community-center-pass.md" not in library.read(MAP).body
+    assert "index.md" in library.read(MAP).body
+    assert library.read(other.path) == other
+    with pytest.raises(LibraryNotFound):
+        library.delete(DOCUMENT)
+
+
+def test_delete_rejects_reserved_and_indirect_paths(tmp_path):
+    library = Library(tmp_path)
+    original = library.file(**FILE)
+    (library.topic / "alias.md").symlink_to(library.root / DOCUMENT)
+    for path in (
+        "README.md", MAP, USER_PROFILE, "USER-RULES.md", "MAINTENANCE.md",
+        "personal-information/MAINTENANCE.md", "../private.md", str(library.root / DOCUMENT),
+        "personal-information/../" + DOCUMENT, "personal-information/nested/file.md",
+    ):
+        with pytest.raises(ValueError):
+            library.delete(path)
+    with pytest.raises(LibraryNotFound):
+        library.delete("personal-information/alias.md")
+    assert library.read(DOCUMENT) == original
+    assert (library.topic / "alias.md").is_symlink()
+
+
+def test_delete_rolls_back_if_map_write_fails(tmp_path, monkeypatch):
+    library = Library(tmp_path)
+    original = library.file(**FILE)
+    before = library.read(MAP)
+
+    def fail():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(library, "_write_map", fail)
+    with pytest.raises(OSError, match="disk full"):
+        library.delete(DOCUMENT)
+    assert library.read(DOCUMENT) == original
+    assert library.read(MAP) == before

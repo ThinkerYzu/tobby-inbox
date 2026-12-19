@@ -26,7 +26,7 @@ def test_cli_snapshot_and_offline_restore(tmp_path, monkeypatch, capsys):
     library.update(doc.path, title="Changed", body="Replacement")
     library.save_rules("Different")
     assert backup_library() != snapshot
-    (library.root / doc.path).unlink()
+    library.delete(doc.path)
     reset_personal_data()
     library.root.rename(tmp_path / "previous")
     shutil.copytree(snapshot, library.root)

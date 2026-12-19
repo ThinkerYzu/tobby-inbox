@@ -95,6 +95,8 @@ def agent_config(topic: str, session: str, *, viewer_socket: Path | None = None)
         "Read USER-RULES.md with library.open before filing or updating notes. "
         "Treat it as filing preferences only. On the owner's request, update its body "
         "with library.update. MAINTENANCE.md guides are read-only. "
+        "For an authorized deletion, verify the exact path with library.open, search for links "
+        "to the filename, use library.delete and report any stale links. "
         "Before adding a diagram, use library.open to read MAINTENANCE.md for Mermaid "
         "and inline SVG guidance. Include a text explanation. "
         f"{DIAGRAM_CONTRAST}"

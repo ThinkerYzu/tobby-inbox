@@ -90,7 +90,9 @@ the document's title, a short description, and the question it answers.
 Use the [subject map](README.md) and search before adding material. Update an
 existing document when it already answers the question. New documents go in
 this subject directory. The app refreshes the question-to-document map after
-each filing or update.
+each filing, update or deletion. Before deleting an ordinary document, check
+for links to its filename. Report stale links since deletion leaves other
+documents unchanged. Recovery requires an earlier Library backup.
 
 This guide is read-only. Follow the [library-wide rules](../MAINTENANCE.md)
 and consult [User rules](../USER-RULES.md).
@@ -163,6 +165,8 @@ def atomic_write(path: Path, text: str) -> None:
 class Library:
     def __init__(self, state: Path) -> None:
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if (state / "library").is_symlink():
+            raise ValueError("The Library directory cannot be a symbolic link.")
         self.root = (state / "library").resolve()
         self.root.mkdir(mode=0o700, exist_ok=True)
         self.topic = self.root / SUBJECT
@@ -312,6 +316,28 @@ class Library:
                 current.question if question is None else question,
                 current.body if body is None else body,
             )
+
+    def delete(self, path: str) -> None:
+        if path == USER_PROFILE or not re.fullmatch(rf"{SUBJECT}/[a-z0-9]+(?:-[a-z0-9]+)*\.md", path):
+            raise ValueError("Only ordinary Personal Information documents can be deleted.")
+        with self._editing():
+            target = self.root / path
+            if self.topic.is_symlink() or target.is_symlink() or not target.is_file():
+                raise LibraryNotFound("Document not found.")
+            # Keep the original inode available until the map has been published.
+            with NamedTemporaryFile(dir=self.topic, delete=False) as temporary:
+                pending = Path(temporary.name)
+            try:
+                target.replace(pending)
+            except OSError:
+                pending.unlink(missing_ok=True)
+                raise
+            try:
+                self._write_map()
+            except Exception:
+                pending.replace(target)
+                raise
+            pending.unlink()
 
     def _save(self, path: str, title: str, description: str, question: str, body: str) -> Document:
         title, description, question = map(one_line, (title, description, question))

@@ -129,6 +129,9 @@ LIBRARY_TOOLS = {
         tool("library.file", "File a new Markdown document under Personal Information.",
              {"slug": STRING, "title": STRING, "description": STRING, "question": STRING, "body": STRING},
              ("slug", "title", "description", "question", "body")),
+        tool("library.delete", "Delete an ordinary Personal Information document by exact path. "
+             "Other documents keep their links. Recovery requires an earlier backup.",
+             {"path": STRING}, ("path",)),
         tool("library.update", "Update a personal document or the body of USER-RULES.md. Maintenance guides are read-only.",
              {"path": STRING, "title": STRING, "description": STRING, "question": STRING, "body": STRING},
              ("path",)),
@@ -155,6 +158,9 @@ def library_tool(name: str, args: dict, state: Path) -> dict:
         return asdict(library.read(args["path"]))
     if name == "library.file":
         return library.file(**args).summary()
+    if name == "library.delete":
+        library.delete(**args)
+        return {"deleted": args["path"]}
     if name == "library.update":
         return library.update(**args).summary()
     raise ValueError("Unknown library tool.")

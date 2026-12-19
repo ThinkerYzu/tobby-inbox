@@ -187,7 +187,7 @@ The Library renders standalone static `<svg>` blocks and fenced `mermaid` diagra
 
 The packaged renderer uses `dist/mermaid.min.js` and `LICENSE` from the npm package `mermaid@13.0.0`. The license is shipped as `static/mermaid.LICENSE`.
 
-The library lives under `library/` in the app's state directory. It starts with a root map, editable filing preferences, and one subject directory, `personal-information/`. When the assistant files or updates a document, TobbyInbox updates the subject map.
+The library lives under `library/` in the app's state directory. It starts with a root map, editable filing preferences, and one subject directory, `personal-information/`. When the assistant files, updates or deletes a document, TobbyInbox refreshes the subject map. You can ask the assistant to delete ordinary notes. The profile, maps, rules and maintenance guides are protected from deletion. Links in other documents stay unchanged. To recover a deleted note, you need a [backup](#back-up-and-restore-the-library) made before deletion.
 
 Choose **Library → User rules → Edit user rules** to save filing preferences in `library/USER-RULES.md`, or ask the assistant to update them. The app supplies read-only `MAINTENANCE.md` guides at the root and under Personal Information. On first use after upgrading, it preserves existing guides as `MAINTENANCE.md.bak` in their original directories, adding a numeric suffix if needed. Copy any preferences you want to keep using into User rules. The assistant does not apply backup contents automatically.
 

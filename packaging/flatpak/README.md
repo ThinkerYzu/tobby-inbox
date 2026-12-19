@@ -68,9 +68,13 @@ TobbyInbox limits OpenCode's tools to TabBraid in chat and ai-crontab in schedul
 
 In a source build, run `flatpak run io.github.ThinkerYzu.TobbyInbox --backup-library`. The command prints a directory you can open on the host. [Restore instructions](../../README.md#back-up-and-restore-the-library) cover the full Library. Reset leaves backups containing personal data intact.
 
+### Agent database backup
+
+After the first launch of a source build, run `flatpak run io.github.ThinkerYzu.TobbyInbox --backup-database`. Open the printed file path on the host. See [database locations and offline restore](../../README.md#agent-database).
+
 ### Reset personal data
 
-Close TobbyInbox and let scheduled runs finish. This command clears the shared TabBraid profile and website sign-ins, restores the blank user questionnaire, and deletes TobbyInbox conversations, to-dos, scheduled tasks, run results, and notifications. It preserves agent configuration and sign-in, scheduler settings, saved browser scripts, and other library documents. Agent-native logs follow their own retention settings.
+Close TobbyInbox and let scheduled runs finish. This command clears the shared TabBraid profile and website sign-ins, restores the blank user questionnaire, and deletes the live agent database, TobbyInbox conversations, to-dos, scheduled tasks, run results, and notifications. It preserves manual backups, agent configuration and sign-in, scheduler settings, saved browser scripts, and other library documents. Agent-native logs follow their own retention settings.
 
 ```sh
 flatpak run io.github.ThinkerYzu.TobbyInbox --reset-personal-data

@@ -8,6 +8,7 @@ import shutil
 
 from ai_crontab import config, core
 
+from tobbyinbox.agent_database import database_path
 from tobbyinbox.browser import profile_path, state_path
 from tobbyinbox.library import Library
 
@@ -47,6 +48,7 @@ def reset_personal_data() -> None:
     scheduler = state / "scheduler"
     lock_name = ".viewer.lock"
     with state_lease(state, resetting=True), ExitStack() as stack:
+        datasets = database_path(state)
         for directory in (profile.parent, profile, chat, state / "library", scheduler, scheduler / "tasks"):
             if directory.is_symlink():
                 raise ValueError(f"Cannot reset a directory linked outside its normal location: {directory}")
@@ -74,6 +76,7 @@ def reset_personal_data() -> None:
         if chat.exists():
             shutil.rmtree(chat)
         _remove_database(state / "todos.sqlite3")
+        _remove_database(datasets)
 
         # Keep the lock's inode so TabBraid and the reset always contend on the same file.
         for entry in profile.iterdir():

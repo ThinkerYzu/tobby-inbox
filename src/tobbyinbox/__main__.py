@@ -44,12 +44,16 @@ def add_server_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--viewer-port", type=int, help="Viewer port (prefers 8081 when omitted)")
     maintenance = parser.add_mutually_exclusive_group()
     maintenance.add_argument(
+        "--backup-database", action="store_true",
+        help="Back up the agent SQLite database, print its file path and exit",
+    )
+    maintenance.add_argument(
         "--backup-library", action="store_true",
         help="Copy the Library to a private backup directory, print its path and exit",
     )
     maintenance.add_argument(
         "--reset-personal-data", action="store_true",
-        help="Clear profiles, conversations, to-dos, schedules, results and notifications, then exit",
+        help="Clear agent datasets, profiles, conversations, to-dos, schedules, results and notifications, then exit",
     )
     parser.add_argument(
         "--scheduler", choices=SCHEDULER_MODES,
@@ -58,15 +62,17 @@ def add_server_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def handle_maintenance(parser: argparse.ArgumentParser, args: argparse.Namespace) -> bool:
-    if args.backup_library:
+    if args.backup_library or args.backup_database:
         if find_spec("tobbyinbox.backup") is None:
-            parser.error("Library backup requires a bundle built from the current TobbyInbox source.")
-        from tobbyinbox.backup import backup_library
+            parser.error("Backup requires a bundle built from the current TobbyInbox source.")
+        from tobbyinbox import backup
 
+        if args.backup_database and not hasattr(backup, "backup_database"):
+            parser.error("Database backup requires a newer TobbyInbox build.")
         try:
-            print(backup_library())
-        except (OSError, ValueError) as error:
-            parser.exit(1, f"Could not back up Library: {error}\n")
+            print(backup.backup_database() if args.backup_database else backup.backup_library())
+        except (OSError, ValueError, sqlite3.Error) as error:
+            parser.exit(1, f"Backup failed: {error}\n")
         return True
     if not args.reset_personal_data:
         return False
@@ -78,7 +84,7 @@ def handle_maintenance(parser: argparse.ArgumentParser, args: argparse.Namespace
         reset_personal_data()
     except (OSError, ValueError, sqlite3.Error) as error:
         parser.exit(1, f"Could not reset personal data: {error}\n")
-    print("Reset the browser and user profiles, conversations, to-dos, scheduled tasks, results and notifications.")
+    print("Reset agent datasets, browser and user profiles, conversations, to-dos, scheduled tasks, results and notifications.")
     return True
 
 

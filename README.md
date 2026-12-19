@@ -217,6 +217,46 @@ test -f "$snapshot/personal-information/README.md" &&
 
 Restart the app and verify the documents and profile before removing the previous copy.
 
+## Agent database
+
+Starting the app creates a separate SQLite database for structured datasets. This checkout provides storage and backup. Agent SQL tools are pending.
+
+| Installation | Default database file |
+| --- | --- |
+| Python | `.tobbyinbox/datasets/agent.sqlite3` under the launch directory |
+| Flatpak | `~/.var/app/io.github.ThinkerYzu.TobbyInbox/data/tobbyinbox/datasets/agent.sqlite3` |
+
+If you set `TOBBYINBOX_STATE_DIR`, look under its `datasets/` directory instead. Use the same state directory when running the backup command.
+
+### Back up the database
+
+Run the command for your installation after the first startup. You can leave the app running.
+
+- Python: `python -m tobbyinbox --backup-database`
+- Flatpak built from this checkout: `flatpak run io.github.ThinkerYzu.TobbyInbox --backup-database`
+
+The command prints the absolute path of a standalone SQLite file under `backups/` in app state. SQLite copies committed data and checks integrity before publication. If heavy writes prevent completion within a minute, retry during a quieter period. Open a copy of the backup in a desktop SQLite tool to explore the data. Keep private copies outside app storage before uninstalling. Personal-data reset clears the live database and retains manual backups. The Library has a [separate backup command](#back-up-and-restore-the-library).
+
+### Edit or restore the database offline
+
+Stop TobbyInbox and external scheduled jobs before editing the live file with a desktop SQLite tool. Close that tool before restarting the app or restoring a backup.
+
+To restore a trusted backup from its original location, replace the sample path below with the printed path. These commands keep the old database and its journal files together for rollback.
+
+```sh
+snapshot='/absolute/path/to/backups/agent-TIMESTAMP.sqlite3'
+state=$(dirname "$(dirname "$snapshot")")
+test -s "$snapshot" &&
+  work=$(mktemp -d "$state/restore.XXXXXXXX") &&
+  mkdir -m 700 "$work/datasets" &&
+  cp -p "$snapshot" "$work/datasets/agent.sqlite3" &&
+  mv "$state/datasets" "$work/previous" &&
+  (mv "$work/datasets" "$state/datasets" || { mv "$work/previous" "$state/datasets"; exit 1; }) &&
+  printf 'Previous datasets saved in %s\n' "$work/previous"
+```
+
+Check the restored tables and run `PRAGMA integrity_check;` in your SQLite tool. Expect `ok`. Keep the previous directory until you verify the restored data. Remove old copies separately when no longer needed.
+
 ## Release a version
 
 GitHub Actions builds a wheel and a source distribution for pull requests, pushes to `master`, and version tags. The tests install those distributions in clean virtual environments and launch the installed app. The wheel also runs the TabBraid integration tests on Ubuntu 24.04.

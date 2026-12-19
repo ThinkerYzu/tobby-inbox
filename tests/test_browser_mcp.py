@@ -18,7 +18,8 @@ def anyio_backend():
 
 @pytest.mark.anyio
 @pytest.mark.skipif(shutil.which("tabbraid") is None, reason="Install the browser extra.")
-async def test_saved_script_reuses_current_document_in_new_tabbraid_session(tmp_path):
+@pytest.mark.parametrize("scheduled_run", [False, True])
+async def test_saved_script_reuses_current_document_in_new_tabbraid_session(tmp_path, scheduled_run):
     mailbox = tmp_path / "mail"
     mailbox.mkdir()
     index = mailbox / "index.html"
@@ -82,10 +83,53 @@ async def test_saved_script_reuses_current_document_in_new_tabbraid_session(tmp_
                     assert (await run(client, first, "read-first")).endswith("Room booking for Thursday")
 
                 index.write_text("<!doctype html><h1>Pick up a package</h1>")
-                async with gateway("second") as client:
+                scheduled = StdioServerParameters(command=sys.executable, args=[
+                    "-m", "tobbyinbox.scheduled_mcp", str(tmp_path), str(tmp_path / "second"), "tabbraid",
+                ])
+                second_client = (Client(scheduled, mode="2026-07-28", read_timeout_seconds=15)
+                                 if scheduled_run else gateway("second"))
+                async with second_client as client:
+                    assert "runtime.open" in {t.name for t in (await client.list_tools()).tools}
+                    if scheduled_run:
+                        assert not (tmp_path / "second").exists()
                     second = await open_mail(client, origin, "open-second")
                     assert second != first
                     assert await run(client, second, "read-second") == 'Subject: "new" Pick up a package'
         finally:
             server.shutdown()
             worker.join()
+
+
+@pytest.mark.anyio
+@pytest.mark.skipif(shutil.which("tabbraid") is None, reason="Install the browser extra.")
+async def test_busy_main_does_not_block_scheduled_todos(tmp_path):
+    profile = str(tmp_path / "main")
+    occupied = StdioServerParameters(command="tabbraid", args=["--mcp-stdio", "--profile", profile])
+    app = StdioServerParameters(command=sys.executable, args=[
+        "-m", "tobbyinbox.scheduled_mcp", str(tmp_path), profile, "tabbraid",
+    ])
+    async with Client(occupied, mode="2026-07-28") as owner:
+        async with Client(app, mode="2026-07-28", read_timeout_seconds=15) as client:
+            reply = await client.call_tool("runtime.list", {})
+            assert reply.is_error and "busy" in reply.structured_content["error"]
+            assert not (await client.call_tool("todos.list", {})).is_error
+            assert not (await owner.call_tool("runtime.list", {})).is_error
+
+
+@pytest.mark.anyio
+async def test_scheduled_local_tools_without_tabbraid(tmp_path):
+    server = StdioServerParameters(command=sys.executable, args=[
+        "-m", "tobbyinbox.scheduled_mcp", str(tmp_path), str(tmp_path / "main"), "",
+    ])
+    async with Client(server, mode="2026-07-28") as client:
+        names = {t.name for t in (await client.list_tools()).tools}
+        assert "runtime.open" not in names
+        assert not (await client.call_tool("guides.get", {"topic": "library"})).is_error
+        assert not (await client.call_tool("library.list", {})).is_error
+        ids = []
+        for title in ("Buy", "Pack"):
+            item = await client.call_tool("todos.create", {"title": title})
+            ids.append(item.structured_content["id"])
+        linked = await client.call_tool("todos.link", {"todo_id": ids[1], "prerequisite_id": ids[0]})
+        assert linked.structured_content["status"] == "blocked"
+        assert (await client.call_tool("todos.complete", {"todo_id": ids[1]})).is_error

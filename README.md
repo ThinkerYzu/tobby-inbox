@@ -159,6 +159,8 @@ The registry is stored as `scripts.sqlite3` under the app's state directory. A s
 
 Open **Tasks** to create or edit a schedule, pause or resume a task, run it immediately, or delete it. Enter a prompt for the selected agent, or select a saved browser script with a target URL and JSON arguments. For browser tasks, the saved revision is pinned when you save the task. The assistant can also create scheduled tasks using its task tools.
 
+Scheduled prompts can browse with your signed-in Main profile, run and save scripts, read and edit Library documents including your profile, manage to-dos and prerequisites, consult workflow guides, and use shared datasets. This applies to existing schedules after an upgrade. Review their instructions and specify which changes you authorize. A prompt reserves Main only when it uses the browser. If Main is busy, the agent can still work with local records. Sign in interactively before scheduling work that requires an account.
+
 By default, the TobbyInbox server runs a scheduler tick at startup and every 10 minutes while the server is running. This uses the ai-crontab bundled with TobbyInbox. You can select this explicitly with `python -m tobbyinbox --scheduler bundled`.
 
 To drive ticks with a separately installed ai-crontab, start TobbyInbox with `python -m tobbyinbox --scheduler external`. For an ASGI launcher, set `TOBBYINBOX_SCHEDULER=bundled` or `TOBBYINBOX_SCHEDULER=external` in the server environment. To tick from system cron every 10 minutes, add an entry like this with absolute paths for your installation:

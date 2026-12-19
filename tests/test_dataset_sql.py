@@ -87,7 +87,15 @@ from tobbyinbox.scheduled_run import output
 async def record():
     sys.stdin.readline()
     servers = json.loads(sys.argv[sys.argv.index("--mcp-config")+1])["mcpServers"]
-    assert set(servers) == {"ai_crontab", "datasets"}
+    assert set(servers) == {"ai_crontab", "datasets", "tobbyinbox"}
+    assert "--append-system-prompt" in sys.argv
+    async with Client(StdioServerParameters(**servers["tobbyinbox"]), mode="2026-07-28") as client:
+        names = {t.name for t in (await client.list_tools()).tools}
+        assert {"runtime.open", "library.open", "scripts.run", "todos.link", "guides.get"} <= names
+        assert not names.intersection({"tasks.control", "browser.share", "database.execute"})
+        profile = await client.call_tool("library.open", {"path": "personal-information/user-profile.md"})
+        assert not profile.is_error
+        assert not (await client.call_tool("todos.create", {"title": "Review prices"})).is_error
     async with Client(StdioServerParameters(**servers["datasets"]), mode="2026-07-28") as client:
         assert {t.name for t in (await client.list_tools()).tools} == {
             "database.schema", "database.query", "database.execute"}
@@ -119,6 +127,8 @@ asyncio.run(record())
         ])
         async with Client(server, mode="2026-07-28", read_timeout_seconds=15) as client:
             assert set(DATABASE_TOOLS) <= {t.name for t in (await client.list_tools()).tools}
+            todos = await client.call_tool("todos.list", {})
+            assert todos.structured_content["todos"][0]["title"] == "Review prices"
             result = await client.call_tool("database.query", {"sql": sql})
             assert result.structured_content["rows"] == [[expected]]
             assert (await client.call_tool("database.query", {"sql": "DELETE FROM sample"})).is_error
@@ -136,12 +146,14 @@ async def test_opencode_schedule_configuration(tmp_path, monkeypatch):
 
     async def start(config, *, tag):
         settings = json.loads((Path(config.cwd) / "opencode.json").read_text())
-        assert settings["permission"] == {"*": "deny", "ai_crontab_*": "allow", "datasets_*": "allow"}
+        assert settings["permission"] == {"*": "deny", "ai_crontab_*": "allow", "datasets_*": "allow", "tobbyinbox_*": "allow"}
+        assert "unattended" in (Path(config.cwd) / "AGENTS.md").read_text()
         servers = settings["mcp"]["servers"]
+        assert servers["tobbyinbox"]["command"][2:4] == ["tobbyinbox.scheduled_mcp", str(tmp_path)]
         assert servers["datasets"]["command"] == [
             sys.executable, "-m", "tobbyinbox.database_mcp", str(tmp_path),
         ]
-        assert set(servers) == {"ai_crontab", "datasets"}
+        assert set(servers) == {"ai_crontab", "datasets", "tobbyinbox"}
         raise RuntimeError("Checked configuration")
 
     monkeypatch.setattr(scheduled_run.AgentProxy, "start", start)

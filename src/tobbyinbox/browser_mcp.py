@@ -383,6 +383,36 @@ def result(data: dict, *, error: bool = False) -> types.CallToolResult:
     )
 
 
+async def app_call(name, args, tools, state, registry, browser, *, share=None, profile_name=None):
+    """Dispatch an advertised application tool after validating its arguments."""
+    invalid = next(Draft202012Validator(tools[name].input_schema).iter_errors(args), None)
+    if invalid is not None:
+        return result({"error": "Invalid tool arguments."}, error=True)
+    try:
+        if name == GUIDE_TOOL.name:
+            return result({"instructions": CHAT_GUIDES[args["topic"]]})
+        if name == SHARE_TOOL.name and share:
+            return result({"url": await share.start(**args)})
+        if name in TASK_TOOLS:
+            return result(scheduled_tool(name, args, state, profile_name))
+        if name in LIBRARY_TOOLS:
+            return result(library_tool(name, args, state))
+        if name in TODO_TOOLS:
+            return result(todo_tool(name, args, state))
+        if name == "scripts.list":
+            return result({"scripts": registry.list(**args)})
+        if name == "scripts.get":
+            return result(registry.get(**args))
+        if name == "scripts.save":
+            return result(registry.save(**args))
+        if name != "scripts.run":
+            raise ValueError("Unknown application tool.")
+        script = registry.get(args.pop("name"), args.pop("revision", None))
+        return await run_script(browser, script, **args)
+    except (ValueError, TodoNotFound, LibraryNotFound, core.TaskNotFound) as error:
+        return result({"error": str(error)}, error=True)
+
+
 async def serve(
     command: str, profile: Path, database: Path, ready: Path | None, viewer_socket: Path | None = None,
 ) -> None:
@@ -434,30 +464,8 @@ async def serve(
 
                 if name in DATABASE_TOOLS:
                     return await database_result(name, args, database.parent)
-                invalid = next(Draft202012Validator(tools[name].input_schema).iter_errors(args), None)
-                if invalid is not None:
-                    return result({"error": "Invalid tool arguments."}, error=True)
-                try:
-                    if name == GUIDE_TOOL.name:
-                        return result({"instructions": CHAT_GUIDES[args["topic"]]})
-                    if name == SHARE_TOOL.name and share:
-                        return result({"url": await share.start(**args)})
-                    if name in TASK_TOOLS:
-                        return result(scheduled_tool(name, args, database.parent, profile.name))
-                    if name in LIBRARY_TOOLS:
-                        return result(library_tool(name, args, database.parent))
-                    if name in TODO_TOOLS:
-                        return result(todo_tool(name, args, database.parent))
-                    if name == "scripts.list":
-                        return result({"scripts": registry.list(**args)})
-                    if name == "scripts.get":
-                        return result(registry.get(**args))
-                    if name == "scripts.save":
-                        return result(registry.save(**args))
-                    script = registry.get(args.pop("name"), args.pop("revision", None))
-                    return await run_script(browser, script, **args)
-                except (ValueError, TodoNotFound, LibraryNotFound, core.TaskNotFound) as error:
-                    return result({"error": str(error)}, error=True)
+                return await app_call(name, args, tools, database.parent, registry, browser,
+                                      share=share, profile_name=profile.name)
 
             async def list_resources(_context, params):
                 cursor = types.PaginatedRequestParams(cursor=params.cursor) if params else None

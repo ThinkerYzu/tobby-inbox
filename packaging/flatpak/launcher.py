@@ -145,16 +145,30 @@ def supports_codex() -> bool:
     )
 
 
+# First-launch menu entries. Numbers are fixed so a choice means the same backend
+# in every bundle; a bundle lists only the backends it supports.
+AGENT_MENU = (("1", "claude", "Claude Code"), ("2", "opencode", "OpenCode"), ("3", "codex", "Codex"))
+
+
 def choose_agent(available: tuple[str, ...]) -> str:
+    """Ask for a backend on first launch, or return Claude when there is no choice to make.
+
+    Without a terminal, or with Claude as the only backend, it returns available[0]
+    (Claude) without prompting. The answer may be a menu number or a backend name.
+    """
     if len(available) == 1 or not sys.stdin.isatty():
         return available[0]
+    entries = [(number, agent, name) for number, agent, name in AGENT_MENU if agent in available]
+    menu = ", ".join(f"[{number}] {name}" for number, _, name in entries)
     while True:
-        choice = input("Agent backend [1] Claude Code, [2] OpenCode (default 1): ").strip().lower()
-        if choice in ("", "1", "claude"):
+        choice = input(f"Agent backend {menu} (default 1): ").strip().lower()
+        if choice == "":
             return "claude"
-        if choice in ("2", "opencode"):
-            return "opencode"
-        print("Enter 1 for Claude Code or 2 for OpenCode.")
+        for number, agent, _ in entries:
+            if choice in (number, agent):
+                return agent
+        print("Enter " + ", ".join(f"{number} for {name}" for number, _, name in entries[:-1])
+              + f" or {entries[-1][0]} for {entries[-1][2]}.")
 
 
 def valid_model(model: str, *, hosted: bool = False) -> bool:
@@ -285,6 +299,11 @@ def claude_sign_in_reason(claude: Path) -> str | None:
 
 
 def setup_claude(data: Path, *, sign_in: bool, interactive: bool) -> Path:
+    """Install Claude Code, select this instance's config directory and return the binary.
+
+    A missing or expired login starts sign-in only in a terminal; other launches
+    print renewal instructions and continue.
+    """
     config = Path(os.environ["XDG_CONFIG_HOME"]) / "claude-code"
     config.mkdir(parents=True, mode=0o700, exist_ok=True)
     os.environ["CLAUDE_CONFIG_DIR"] = str(config)
@@ -298,7 +317,7 @@ def setup_claude(data: Path, *, sign_in: bool, interactive: bool) -> Path:
         subprocess.run([claude, "auth", "login"], check=True)
     elif reason:
         print("Run TobbyInbox in a terminal with --sign-in to renew it.", file=sys.stderr)
-
+    return claude
 
 
 def codex_environment(codex: Path) -> None:

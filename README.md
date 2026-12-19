@@ -21,7 +21,7 @@ flatpak install --user ./TobbyInbox-*-x86_64.flatpak
 flatpak run io.github.ThinkerYzu.TobbyInbox
 ```
 
-On first launch, choose Claude Code or OpenCode in the terminal. Sign in if you choose Claude Code, or select a local model for OpenCode. Then open the local URL printed in the terminal. Sign in to TobbyInbox as `tobbyinbox` and use the printed access token as the password.
+On first launch, choose a backend in the terminal: Claude Code, OpenCode, or Codex in bundles that support it. Sign in if you choose Claude Code or Codex, or select a local model for OpenCode. Then open the local URL printed in the terminal. Sign in to TobbyInbox as `tobbyinbox` and use the printed access token as the password.
 
 See the [Flatpak guide](packaging/flatpak/README.md) to set your own login ID and access token or build a local bundle with Claude Code and OpenCode.
 

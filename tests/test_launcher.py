@@ -1,4 +1,5 @@
 import argparse
+import json
 from contextlib import ExitStack
 import os
 from pathlib import Path
@@ -177,3 +178,155 @@ def test_flatpak_and_package_pass_the_same_codex_settings(monkeypatch):
     from tobbyinbox import browser
 
     assert flatpak_launcher(monkeypatch)["CODEX_CONFIG_ARGS"] == browser.CODEX_CONFIG_ARGS
+
+
+def run_flatpak_main(monkeypatch, tmp_path, argv, *, tty, answers=(), codex=True, opencode=False):
+    """Run the Flatpak launcher's main() with backend setup and the server stubbed out.
+
+    Returns the backends whose setup ran, the prompts shown and the environment
+    the server would start with. `answers` feeds input() in order.
+    """
+    module = flatpak_launcher(monkeypatch)
+    names = module["main"].__globals__
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    for name in ("XDG_DATA_HOME", "XDG_CONFIG_HOME"):
+        os.environ[name] = str(tmp_path / name.lower())
+    os.environ["TOBBYINBOX_STATE_DIR"] = str(tmp_path / "state")
+    os.environ.pop("TOBBYINBOX_ACCESS_TOKEN", None)
+    (tmp_path / "state").mkdir(exist_ok=True)
+    ran, prompts, served = [], [], {}
+
+    def setup(agent):
+        def run(data, *, sign_in, interactive):
+            ran.append((agent, sign_in))
+            return tmp_path / agent
+        return run
+
+    replies = iter(answers)
+
+    def ask(prompt):
+        prompts.append(prompt)
+        return next(replies)
+
+    monkeypatch.setitem(names, "supports_codex", lambda: codex)
+    monkeypatch.setitem(names, "supports_opencode", lambda: opencode)
+    monkeypatch.setitem(names, "setup_claude", setup("claude"))
+    monkeypatch.setitem(names, "setup_codex", setup("codex"))
+    monkeypatch.setitem(names, "serve", lambda *a, **kw: served.update(os.environ))
+    monkeypatch.setattr("builtins.input", ask)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: tty)
+    monkeypatch.setattr(sys, "argv", ["tobbyinbox", *argv])
+    module["main"]()
+    return ran, prompts, served
+
+
+def saved_backend(tmp_path) -> dict:
+    return json.loads((tmp_path / "state" / "agent-backend.json").read_text())
+
+
+@pytest.mark.parametrize("available, menu", [
+    (("claude", "opencode", "codex"), "[1] Claude Code, [2] OpenCode, [3] Codex"),
+    (("claude", "codex"), "[1] Claude Code, [3] Codex"),
+    (("claude", "opencode"), "[1] Claude Code, [2] OpenCode"),
+])
+def test_first_launch_menu_keeps_numbers_and_lists_supported_backends(monkeypatch, available, menu):
+    choose_agent = flatpak_launcher(monkeypatch)["choose_agent"]
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    prompts = []
+    monkeypatch.setattr("builtins.input", lambda prompt: prompts.append(prompt) or "")
+    assert choose_agent(available) == "claude"
+    assert prompts == [f"Agent backend {menu} (default 1): "]
+    for answer, agent in (("1", "claude"), ("2", "opencode"), ("3", "codex"), ("Codex", "codex")):
+        replies = iter([answer, "1"])
+        monkeypatch.setattr("builtins.input", lambda prompt: next(replies))
+        assert choose_agent(available) == (agent if agent in available else "claude")
+
+
+def test_first_launch_choice_3_saves_codex_and_restart_keeps_it(tmp_path, monkeypatch):
+    ran, prompts, served = run_flatpak_main(monkeypatch, tmp_path, [], tty=True, answers=["3"])
+    assert prompts == ["Agent backend [1] Claude Code, [3] Codex (default 1): "]
+    assert ran == [("codex", False)]
+    assert served["TOBBYINBOX_AGENT"] == "codex"
+    saved = saved_backend(tmp_path)
+    assert saved["agent"] == "codex" and saved["executable"] == str(tmp_path / "codex")
+    assert saved["xdg"]["XDG_CONFIG_HOME"] == str(tmp_path / "xdg_config_home")
+
+    # A restart, interactive or not, keeps Codex without asking again.
+    for tty in (True, False):
+        ran, prompts, served = run_flatpak_main(monkeypatch, tmp_path, [], tty=tty)
+        assert (ran, prompts, served["TOBBYINBOX_AGENT"]) == ([("codex", False)], [], "codex")
+        assert saved_backend(tmp_path) == saved
+
+
+def test_agent_option_switches_backend_and_sign_in_reaches_codex(tmp_path, monkeypatch):
+    run_flatpak_main(monkeypatch, tmp_path, ["--agent", "codex"], tty=False)
+    assert saved_backend(tmp_path)["agent"] == "codex"
+    ran, _, served = run_flatpak_main(monkeypatch, tmp_path, ["--agent", "claude"], tty=False)
+    assert ran == [("claude", False)] and served["TOBBYINBOX_AGENT"] == "claude"
+    assert saved_backend(tmp_path)["executable"] == str(tmp_path / "claude")
+    ran, prompts, _ = run_flatpak_main(monkeypatch, tmp_path, ["--agent", "codex", "--sign-in"], tty=True)
+    assert (ran, prompts) == ([("codex", True)], [])
+    ran, _, _ = run_flatpak_main(monkeypatch, tmp_path, ["--configure-agent"], tty=True)
+    assert ran == [("codex", True)]
+    with pytest.raises(SystemExit):
+        run_flatpak_main(monkeypatch, tmp_path, ["--sign-in"], tty=False)
+    assert saved_backend(tmp_path)["agent"] == "codex"
+
+
+def test_unavailable_codex_is_refused_before_saving(tmp_path, monkeypatch, capsys):
+    with pytest.raises(SystemExit):
+        run_flatpak_main(monkeypatch, tmp_path, ["--agent", "codex"], tty=True, codex=False)
+    assert "do not support Codex" in capsys.readouterr().err
+    assert not (tmp_path / "state" / "agent-backend.json").exists()
+
+    # A saved Codex choice in a bundle without Codex fails the same way and is kept.
+    run_flatpak_main(monkeypatch, tmp_path, ["--agent", "codex"], tty=False)
+    saved = saved_backend(tmp_path)
+    with pytest.raises(SystemExit):
+        run_flatpak_main(monkeypatch, tmp_path, [], tty=True, codex=False)
+    assert saved_backend(tmp_path) == saved
+
+
+def test_noninteractive_first_launch_runs_claude_without_saving_a_choice(tmp_path, monkeypatch):
+    ran, prompts, served = run_flatpak_main(monkeypatch, tmp_path, [], tty=False)
+    assert (ran, prompts, served["TOBBYINBOX_AGENT"]) == ([("claude", False)], [], "claude")
+    assert saved_backend(tmp_path)["agent"] is None
+    # The menu still appears at the first terminal launch.
+    ran, prompts, _ = run_flatpak_main(monkeypatch, tmp_path, [], tty=True, answers=["3"])
+    assert ran == [("codex", False)] and len(prompts) == 1
+
+
+@pytest.mark.parametrize("previous, agent", [
+    # Written by the launcher before task fb0: Claude saved no executable.
+    ({"agent": "claude", "opencode_model": None, "opencode_local_model": None,
+      "opencode_allow_hosted": False, "opencode_local_url": None, "executable": None}, "claude"),
+    ({"agent": None, "opencode_model": None, "opencode_local_model": None,
+      "opencode_allow_hosted": False, "opencode_local_url": None, "executable": None}, None),
+    ({"agent": "codex", "opencode_model": None, "opencode_local_model": None,
+      "opencode_allow_hosted": False, "opencode_local_url": None}, "codex"),
+])
+def test_preferences_from_the_previous_launcher_keep_their_choice(tmp_path, monkeypatch, previous, agent):
+    from tobbyinbox import scheduled_run
+
+    (tmp_path / "state").mkdir()
+    previous = {**previous, "xdg": {"XDG_CONFIG_HOME": str(tmp_path / "xdg_config_home"),
+                                    "XDG_DATA_HOME": str(tmp_path / "xdg_data_home")}}
+    if agent == "codex":
+        previous["executable"] = str(tmp_path / "codex")
+    (tmp_path / "state" / "agent-backend.json").write_text(json.dumps(previous))
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    # The scheduler reads the old file as before.
+    assert scheduled_run.flatpak_backend(tmp_path / "state")[0] == (agent or "claude")
+
+    ran, prompts, served = run_flatpak_main(monkeypatch, tmp_path, [], tty=False)
+    assert ran == [(agent or "claude", False)] and prompts == []
+    upgraded = saved_backend(tmp_path)
+    assert upgraded["agent"] == agent
+    assert upgraded["executable"] == str(tmp_path / (agent or "claude"))
+    assert scheduled_run.flatpak_backend(tmp_path / "state") == (agent or "claude", upgraded["executable"])
+
+    # The next launch finds nothing to change.
+    path = tmp_path / "state" / "agent-backend.json"
+    before = path.stat().st_mtime_ns
+    run_flatpak_main(monkeypatch, tmp_path, [], tty=False)
+    assert path.stat().st_mtime_ns == before and saved_backend(tmp_path) == upgraded

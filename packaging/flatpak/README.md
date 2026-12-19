@@ -15,7 +15,7 @@ flatpak install --user ./TobbyInbox-*-x86_64.flatpak
 flatpak run io.github.ThinkerYzu.TobbyInbox
 ```
 
-Choose Claude Code or OpenCode in the terminal, then complete sign-in or select a local model for your backend. Open the URL printed in the terminal and sign in as `tobbyinbox`. TobbyInbox prefers port 8080 for the app and 8081 for the viewer. It picks a free port when either default is occupied. Each launch without a supplied token generates and prints a new one. You can provide your own token as an argument or with `TOBBYINBOX_ACCESS_TOKEN`. The argument takes precedence.
+Choose a backend in the terminal, then complete sign-in or select a local model for it. Open the URL printed in the terminal and sign in as `tobbyinbox`. TobbyInbox prefers port 8080 for the app and 8081 for the viewer. It picks a free port when either default is occupied. Each launch without a supplied token generates and prints a new one. You can provide your own token as an argument or with `TOBBYINBOX_ACCESS_TOKEN`. The argument takes precedence.
 
 ```sh
 flatpak run io.github.ThinkerYzu.TobbyInbox --access-token 'your-token'
@@ -31,12 +31,31 @@ Automatic scheduling defaults to one run at a time. To allow three, run `flatpak
 
 ### Choose an agent backend
 
-The bundle asks you to choose Claude Code or OpenCode on the first terminal launch. The choice applies to web chat and scheduled prompts. When you switch backends, existing chat transcripts remain visible and the new backend starts its own conversation. Saved browser-script jobs keep using TabBraid.
+The first terminal launch asks for a backend:
+
+```text
+Agent backend [1] Claude Code, [2] OpenCode, [3] Codex (default 1):
+```
+
+The menu lists only the backends your bundle supports, and each keeps its number, so a bundle without OpenCode shows `[1]` and `[3]`. You can also type the backend name. TobbyInbox saves the choice, and later launches use it without asking. A launch without a terminal, such as from the desktop menu, never asks: it uses the saved backend, or Claude Code if none is saved yet, and asks at the next terminal launch.
+
+The choice applies to web chat and scheduled prompts. When you switch backends, existing chat transcripts remain visible and the new backend starts its own conversation. Saved browser-script jobs keep using TabBraid.
 
 ```sh
+flatpak run io.github.ThinkerYzu.TobbyInbox --agent codex
 flatpak run io.github.ThinkerYzu.TobbyInbox --agent opencode
 flatpak run io.github.ThinkerYzu.TobbyInbox --configure-agent
 flatpak run io.github.ThinkerYzu.TobbyInbox --agent claude
+```
+
+`--configure-agent` reruns setup for the saved backend, and `--sign-in` signs in again. Both need a terminal. If the saved backend is missing from an installed bundle, the launch stops with an error and keeps the saved choice. Pass `--agent claude` to switch.
+
+#### Codex
+
+Codex signs in with a ChatGPT account and uses that plan. API keys are not accepted. On the first Codex launch, TobbyInbox downloads Codex into the app's data directory and asks how to sign in: `1` prints a link and a one-time code you can enter in any browser, and `2` uses a browser on the same computer. Each TobbyInbox home signs in separately. When the sign-in is missing, a terminal launch asks again, and other launches print how to renew it. To renew it yourself, run:
+
+```sh
+flatpak run io.github.ThinkerYzu.TobbyInbox --agent codex --sign-in
 ```
 
 OpenCode uses an HTTP loopback model endpoint. The default is `http://127.0.0.1:11434/v1`, Ollama's OpenAI-compatible endpoint. Start a local model server on the host and enter the name of an installed model when prompted. Use `ollama list` to see installed Ollama models. Set `OLLAMA_NO_CLOUD=1` on the Ollama server or disable cloud features in its server configuration to prevent Ollama itself from forwarding requests. [Ollama API compatibility](https://docs.ollama.com/api/openai-compatibility) · [Ollama cloud settings](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)

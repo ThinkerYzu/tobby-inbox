@@ -62,7 +62,7 @@ flatpak run io.github.ThinkerYzu.TobbyInbox --agent opencode --sign-in
 
 Set `allow_hosted` back to `false` and restart to resume local-only mode. These settings apply to chat and scheduled prompts.
 
-TobbyInbox limits OpenCode's tools to TabBraid in chat and ai-crontab in scheduled prompts.
+OpenCode uses the TabBraid application gateway in chat. Scheduled prompts have ai-crontab and shared dataset tools.
 
 ### Library backup
 

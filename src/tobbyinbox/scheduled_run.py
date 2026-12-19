@@ -64,6 +64,10 @@ def browser_error(data: dict) -> str:
     return error.get("message", "TabBraid could not complete the operation.")
 
 
+def dataset_server(state: Path) -> dict:
+    return {"command": sys.executable, "args": ["-m", "tobbyinbox.database_mcp", str(state)]}
+
+
 def scheduler_mcp(args: list[str]) -> dict:
     path = Path(args[args.index("--mcp-config") + 1])
     return json.loads(path.read_text())["mcpServers"]["ai_crontab"]
@@ -109,7 +113,12 @@ def flatpak_backend(state: Path) -> tuple[str, str | None]:
 async def opencode_result(mcp: dict, prompt: str) -> str:
     with TemporaryDirectory(prefix="tobbyinbox-scheduled-") as temporary:
         work = Path(temporary)
+        datasets = dataset_server(Path(mcp["env"]["AI_CRONTAB_ROOT"]).parent)
         write_opencode_config(work, {
+            "datasets": {
+                "type": "local", "codemode": False,
+                "command": [datasets["command"], *datasets["args"]],
+            },
             "ai_crontab": {
                 "type": "local", "codemode": False,
                 "command": [mcp["command"], *mcp["args"]], "environment": mcp["env"],
@@ -167,6 +176,9 @@ def main() -> int:
         if not claude:
             output("Claude Code is not available on the scheduler's run path.", error=True)
             return 1
+        args[args.index("--mcp-config") + 1] = json.dumps({
+            "mcpServers": {"ai_crontab": mcp, "datasets": dataset_server(cfg.root.parent)},
+        })
         os.execv(claude, [
             claude, *args, "--strict-mcp-config", "--tools", "",
             "--settings", json.dumps({

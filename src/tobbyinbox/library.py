@@ -55,6 +55,11 @@ fact in one document and link to it from related material. Use short, descriptiv
 lowercase filenames with hyphens. Cite the source when it is useful to check or
 update the information. Keep documents current and put action items in To-dos.
 
+For a shared SQLite dataset, maintain one note with the table name, purpose,
+column meanings and units, source, collection time zone and refresh schedule.
+Update it when the schema or source changes. Keep observations in the database.
+Explain results in chat with the source and period covered.
+
 Each subject has a question-to-document map and its own filing rules. Start with
 [Personal Information](personal-information/README.md).
 

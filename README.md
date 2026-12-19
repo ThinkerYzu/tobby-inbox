@@ -219,7 +219,17 @@ Restart the app and verify the documents and profile before removing the previou
 
 ## Agent database
 
-Starting the app creates a separate SQLite database for structured datasets. This checkout provides storage and backup. Agent SQL tools are pending.
+Starting the app creates a separate SQLite database for structured datasets. Chat and scheduled prompts share this database, including when the web server is stopped between runs. For example, ask chat to set up a price history, have a scheduled prompt record observations, then ask a new chat for weekly averages. A pinned browser script alone returns its result without invoking an agent.
+
+| MCP tool | Use |
+| --- | --- |
+| `database.schema` | Inspect definitions. Filter by `table` or page with `limit` and `offset`. |
+| `database.query` | Run one read-only query with optional positional `?` parameters in `params`. |
+| `database.execute` | Submit up to 32 statements as one transaction. Each item has `sql` and optional `params`. |
+
+The agent can create, alter and drop tables, edit rows and delete data. Make a [backup](#back-up-the-database) before changes you might need to undo. Each request runs against the dedicated database. Attachments, extension loading, file functions, explicit transactions and caller-supplied pragmas are blocked. Queries return up to 200 rows and 64 KiB. Use aggregation or pagination for larger results. Requests have a five-second deadline and can grow the database by up to 64 MiB per batch.
+
+Chat maintains Library notes about table definitions, units, sources and collection schedules. Scheduled prompts receive dataset and ai-crontab tools. They can record observations directly without opening the browser or accessing Library files.
 
 | Installation | Default database file |
 | --- | --- |

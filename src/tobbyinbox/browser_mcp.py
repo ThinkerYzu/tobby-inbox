@@ -106,7 +106,7 @@ TODO_TOOLS = {
     item.name: item
     for item in (
         tool("todos.list", "List the user's personal to-dos. Defaults to open items.",
-             {"status": {"enum": ["open", "completed", "all"]}}, ()),
+             {"status": {"enum": ["open", "ready", "blocked", "completed", "all"]}}, ()),
         tool("todos.get", "Read a personal to-do and its progress notes.",
              {"todo_id": POSITIVE_INTEGER}, ("todo_id",)),
         tool("todos.create", "Create a personal to-do for the user.",
@@ -116,7 +116,13 @@ TODO_TOOLS = {
              ("todo_id",)),
         tool("todos.add_progress", "Add a progress note to a personal to-do.",
              {"todo_id": POSITIVE_INTEGER, "text": STRING}, ("todo_id", "text")),
-        tool("todos.complete", "Mark a personal to-do complete.",
+        tool("todos.link", "Make todo_id wait for prerequisite_id. Cycles are rejected.",
+             {"todo_id": POSITIVE_INTEGER, "prerequisite_id": POSITIVE_INTEGER},
+             ("todo_id", "prerequisite_id")),
+        tool("todos.unlink", "Remove prerequisite_id from todo_id without completing either.",
+             {"todo_id": POSITIVE_INTEGER, "prerequisite_id": POSITIVE_INTEGER},
+             ("todo_id", "prerequisite_id")),
+        tool("todos.complete", "Complete a ready to-do. Blocked items cannot be completed.",
              {"todo_id": POSITIVE_INTEGER}, ("todo_id",)),
     )
 }
@@ -234,6 +240,8 @@ def todo_tool(name: str, args: dict, state: Path) -> dict:
         return asdict(todos.update(**args))
     if name == "todos.add_progress":
         return asdict(todos.add_progress(**args, author="assistant"))
+    if name in ("todos.link", "todos.unlink"):
+        return asdict(todos.set_prerequisite(**args, linked=name == "todos.link"))
     if name == "todos.complete":
         return asdict(todos.complete(**args))
     raise ValueError("Unknown personal to-do tool.")

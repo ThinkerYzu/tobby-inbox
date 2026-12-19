@@ -177,6 +177,8 @@ In Chat, ask the assistant to inspect, edit, pause, resume, run or delete schedu
 
 Open **To-dos** to create an item, update its title and details, add progress notes, or mark it complete. The assistant can manage the same items through chat. Progress notes show whether they came from you or the assistant.
 
+Under **Prerequisites**, choose another to-do and select **Add prerequisite**. Repeat for each item you need to finish first. **Open** includes both **Ready** and **Blocked** items. Completing or removing the last unfinished prerequisite makes the item ready. Removing a link leaves both to-dos intact. You can also ask the assistant to manage these links.
+
 The shared list is stored in `todos.sqlite3` under the app's state directory. Use **Scheduled tasks** for jobs that should run on the server later.
 
 ## Personal Information library

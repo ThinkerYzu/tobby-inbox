@@ -114,6 +114,68 @@ async def test_assistant_mcp_create_and_complete_appear_in_web_ui(owner, tmp_pat
         assert edited.status_code == 303
         item = await client.call_tool("todos.get", {"todo_id": todo_id})
         assert item.structured_content["todo"]["title"] == "Check the package"
+        first = await client.call_tool("todos.create", {"title": "Get tracking number"})
+        args = {"todo_id": todo_id, "prerequisite_id": first.structured_content["id"]}
+        linked = await client.call_tool("todos.link", args)
+        assert linked.structured_content["status"] == "blocked"
+        blocked = await client.call_tool("todos.list", {"status": "blocked"})
+        assert blocked.structured_content["todos"][0]["id"] == todo_id
+        refused = await client.call_tool("todos.complete", {"todo_id": todo_id})
+        assert refused.is_error
+        removed = await client.call_tool("todos.unlink", args)
+        assert removed.structured_content["status"] == "ready"
         completed = await client.call_tool("todos.complete", {"todo_id": todo_id})
         assert completed.structured_content["completed_at"]
         assert "Check the package" in (await owner.get("/todos?status=completed")).text
+
+
+def test_multiple_prerequisites_and_cycles(tmp_path):
+    path = tmp_path / "todos.sqlite3"
+    store = TodoStore(path)
+    a, b, c = [store.create(title).id for title in ("Pack", "Buy", "Choose")]
+    store.set_prerequisite(a, b, linked=True)
+    store.set_prerequisite(b, c, linked=True)
+    for target in (a, c):
+        with pytest.raises(ValueError, match="cycle"):
+            store.set_prerequisite(c, target, linked=True)
+    with pytest.raises(TodoNotFound):
+        store.set_prerequisite(a, 999, linked=True)
+    item = store.set_prerequisite(a, c, linked=True)
+    assert store.set_prerequisite(a, c, linked=True) == item
+    assert set(item.blocked_by) == {b, c}
+    assert {t.id for t in store.list("blocked")} == {a, b}
+    assert len(store.list()) == 3
+    store.complete(c)
+    store = TodoStore(path)
+    assert store.view(a)[0].blocked_by == [b]
+    with pytest.raises(ValueError, match="prerequisites"):
+        store.complete(a)
+    store.complete(b)
+    assert [t.id for t in store.list("ready")] == [a]
+    assert store.complete(a).status == "completed"
+    with pytest.raises(ValueError, match="Completed"):
+        store.set_prerequisite(a, b, linked=False)
+
+
+@pytest.mark.anyio
+async def test_web_and_agent_share_dependencies(owner, tmp_path):
+    store = TodoStore(tmp_path / "todos.sqlite3")
+    a, b = store.create("Depart").id, store.create("Pack").id
+    url = f"/todos/{a}"
+    headers = {"Origin": ORIGIN}
+    fields = {"prerequisite_id": b, "action": "link"}
+    assert (await owner.post(url + "/prerequisites", data=fields)).status_code == 403
+    assert (await owner.post(url + "/prerequisites", data=fields, headers=headers)).status_code == 303
+    assert "Depart" in (await owner.get("/todos?status=blocked")).text
+    assert "Depart" not in (await owner.get("/todos?status=ready")).text
+    page = (await owner.get(url)).text
+    assert "Mark complete" not in page and "Remove prerequisite" in page
+    assert (await owner.post(url + "/complete", headers=headers)).status_code == 422
+    assert todo_tool("todos.list", {"status": "blocked"}, tmp_path)["todos"][0]["blocked_by"] == [b]
+    args = {"todo_id": a, "prerequisite_id": b}
+    assert todo_tool("todos.unlink", args, tmp_path)["status"] == "ready"
+    assert todo_tool("todos.link", args, tmp_path)["status"] == "blocked"
+    fields["action"] = "unlink"
+    assert (await owner.post(url + "/prerequisites", data=fields, headers=headers)).status_code == 303
+    assert "Mark complete" in (await owner.get(url)).text
+    assert store.view(b)[0].status == "ready"

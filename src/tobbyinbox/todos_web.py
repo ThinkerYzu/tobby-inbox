@@ -30,7 +30,7 @@ def detail(request: Request, store: TodoStore, todo_id: int, **context):
         item, notes = store.view(todo_id)
     except TodoNotFound as error:
         raise HTTPException(404, str(error)) from error
-    return render(request, "detail", item=item, notes=notes, **context)
+    return render(request, "detail", item=item, notes=notes, todos=store.list("all"), **context)
 
 
 def see_todo(todo_id: int) -> RedirectResponse:
@@ -41,7 +41,7 @@ def todos_router(require_owner) -> APIRouter:
     router = APIRouter(prefix="/todos", dependencies=[Depends(require_owner)])
 
     @router.get("")
-    def list_todos(request: Request, status: Literal["open", "completed", "all"] = "open"):
+    def list_todos(request: Request, status: Literal["open", "ready", "blocked", "completed", "all"] = "open"):
         return render(request, "list", status=status, items=open_todos().list(status))
 
     @router.get("/new")
@@ -85,10 +85,26 @@ def todos_router(require_owner) -> APIRouter:
             return detail(request, store, todo_id, error=str(error), text=text)
         return see_todo(todo_id)
 
+    @router.post("/{todo_id}/prerequisites", dependencies=[Depends(same_origin)])
+    def change_prerequisite(
+        request: Request, todo_id: int, prerequisite_id: Annotated[int, Form()],
+        action: Annotated[Literal["link", "unlink"], Form()],
+    ):
+        store = open_todos()
+        try:
+            store.set_prerequisite(todo_id, prerequisite_id, linked=action == "link")
+        except TodoNotFound as error:
+            raise HTTPException(404, str(error)) from error
+        except ValueError as error:
+            return detail(request, store, todo_id, error=str(error))
+        return see_todo(todo_id)
+
     @router.post("/{todo_id}/complete", dependencies=[Depends(same_origin)])
-    def complete_todo(todo_id: int):
+    def complete_todo(request: Request, todo_id: int):
         try:
             open_todos().complete(todo_id)
+        except ValueError as error:
+            return detail(request, open_todos(), todo_id, error=str(error))
         except TodoNotFound as error:
             raise HTTPException(404, str(error)) from error
         return see_todo(todo_id)

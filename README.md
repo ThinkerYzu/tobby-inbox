@@ -193,6 +193,30 @@ Choose **Library → User rules → Edit user rules** to save filing preferences
 
 **User profile** starts as a questionnaire in Personal Information. The assistant reads it at the start of a chat session. The short questionnaire asks what you want help with, your preferred name, your email address, and your time zone. Ask for the full questionnaire to see the optional questions as well. You can answer any subset, skip questions, or return to the rest later.
 
+### Back up and restore the Library
+
+With a build from this checkout, run one command in the same environment and working directory you use to start the app.
+
+- Python installation: `python -m tobbyinbox --backup-library`
+- Flatpak: `flatpak run io.github.ThinkerYzu.TobbyInbox --backup-library`
+
+The command prints the absolute path of a private snapshot directory and exits. Flatpak normally writes under `~/.var/app/io.github.ThinkerYzu.TobbyInbox/data/tobbyinbox/backups/`. Each snapshot includes the Library documents, maps, User rules and personal profile. It excludes other app data. Backups are manual. Personal-data reset leaves them intact. Remove sensitive snapshots separately and keep a copy outside app storage before removing app data.
+
+To recover an earlier version, stop TobbyInbox and any external scheduled runs. The following example restores the **entire Library** from a snapshot in its original location. Replace the sample path with the printed path. The previous Library stays in a private temporary directory under the state directory.
+
+```sh
+snapshot='/absolute/path/to/backups/library-TIMESTAMP'
+state=$(dirname "$(dirname "$snapshot")")
+test -f "$snapshot/personal-information/README.md" &&
+  work=$(mktemp -d "$state/restore.XXXXXXXX") &&
+  cp -a "$snapshot" "$work/library" &&
+  mv "$state/library" "$work/previous" &&
+  (mv "$work/library" "$state/library" || { mv "$work/previous" "$state/library"; exit 1; }) &&
+  printf 'Previous Library saved in %s\n' "$work/previous"
+```
+
+Restart the app and verify the documents and profile before removing the previous copy.
+
 ## Release a version
 
 GitHub Actions builds a wheel and a source distribution for pull requests, pushes to `master`, and version tags. The tests install those distributions in clean virtual environments and launch the installed app. The wheel also runs the TabBraid integration tests on Ubuntu 24.04.

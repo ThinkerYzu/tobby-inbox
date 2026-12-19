@@ -42,7 +42,12 @@ def add_server_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--port", type=int, help="App port (prefers 8080 when omitted)")
     parser.add_argument("--viewer-port", type=int, help="Viewer port (prefers 8081 when omitted)")
-    parser.add_argument(
+    maintenance = parser.add_mutually_exclusive_group()
+    maintenance.add_argument(
+        "--backup-library", action="store_true",
+        help="Copy the Library to a private backup directory, print its path and exit",
+    )
+    maintenance.add_argument(
         "--reset-personal-data", action="store_true",
         help="Clear profiles, conversations, to-dos, schedules, results and notifications, then exit",
     )
@@ -52,7 +57,17 @@ def add_server_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def handle_personal_data_reset(parser: argparse.ArgumentParser, args: argparse.Namespace) -> bool:
+def handle_maintenance(parser: argparse.ArgumentParser, args: argparse.Namespace) -> bool:
+    if args.backup_library:
+        if find_spec("tobbyinbox.backup") is None:
+            parser.error("Library backup requires a bundle built from the current TobbyInbox source.")
+        from tobbyinbox.backup import backup_library
+
+        try:
+            print(backup_library())
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"Could not back up Library: {error}\n")
+        return True
     if not args.reset_personal_data:
         return False
     if find_spec("tobbyinbox.personal_data") is None:
@@ -135,7 +150,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     add_server_arguments(parser)
     args = parser.parse_args()
-    if not handle_personal_data_reset(parser, args):
+    if not handle_maintenance(parser, args):
         serve(parser, args)
 
 

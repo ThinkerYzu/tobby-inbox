@@ -64,6 +64,10 @@ Set `allow_hosted` back to `false` and restart to resume local-only mode. These 
 
 TobbyInbox limits OpenCode's tools to TabBraid in chat and ai-crontab in scheduled prompts.
 
+### Library backup
+
+In a source build, run `flatpak run io.github.ThinkerYzu.TobbyInbox --backup-library`. The command prints a directory you can open on the host. [Restore instructions](../../README.md#back-up-and-restore-the-library) cover the full Library. Reset leaves backups containing personal data intact.
+
 ### Reset personal data
 
 Close TobbyInbox and let scheduled runs finish. This command clears the shared TabBraid profile and website sign-ins, restores the blank user questionnaire, and deletes TobbyInbox conversations, to-dos, scheduled tasks, run results, and notifications. It preserves agent configuration and sign-in, scheduler settings, saved browser scripts, and other library documents. Agent-native logs follow their own retention settings.

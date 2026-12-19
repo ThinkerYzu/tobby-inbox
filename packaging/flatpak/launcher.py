@@ -17,7 +17,7 @@ import tarfile
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from urllib.request import urlopen
 
-from tobbyinbox_server import add_server_arguments, handle_personal_data_reset, serve
+from tobbyinbox_server import add_server_arguments, handle_maintenance, serve
 
 
 CLAUDE_VERSION = "2.1.345"
@@ -243,7 +243,7 @@ def main() -> None:
     args = parser.parse_args()
     data = Path(os.environ["XDG_DATA_HOME"])
     os.environ.setdefault("TOBBYINBOX_STATE_DIR", str(data / "tobbyinbox"))
-    if handle_personal_data_reset(parser, args):
+    if handle_maintenance(parser, args):
         return
 
     token = args.access_token

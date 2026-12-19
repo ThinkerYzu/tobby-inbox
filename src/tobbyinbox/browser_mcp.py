@@ -20,6 +20,7 @@ from tobbyinbox.browser_share import BrowserShare, share_tools
 from tobbyinbox.personal_data import state_lease
 from tobbyinbox.library import Library, LibraryNotFound
 from tobbyinbox.scripts import ScriptRegistry, run_script
+from tobbyinbox.chat_guides import CHAT_GUIDES
 from tobbyinbox.todos import TodoNotFound, TodoStore
 
 
@@ -168,7 +169,14 @@ DATABASE_TOOLS = {
              ("statements",)),
     )
 }
-APPLICATION_TOOLS = {**SCRIPT_TOOLS, **TASK_TOOLS, **TODO_TOOLS, **LIBRARY_TOOLS, **DATABASE_TOOLS}
+GUIDE_TOOL = tool(
+    "guides.get", "Read TobbyInbox's built-in instructions before starting this workflow.",
+    {"topic": {"enum": list(CHAT_GUIDES)}}, ("topic",),
+)
+APPLICATION_TOOLS = {
+    **SCRIPT_TOOLS, **TASK_TOOLS, **TODO_TOOLS, **LIBRARY_TOOLS, **DATABASE_TOOLS,
+    GUIDE_TOOL.name: GUIDE_TOOL,
+}
 
 
 def database_tool(name: str, args: dict, state: Path) -> dict:
@@ -202,8 +210,8 @@ async def database_result(name, args, state):
 
 SHARE_TOOL = tool(
     "browser.share",
-    "Share your live TabBraid page with the user. Return the URL as a chat link to TobbyInbox's "
-    "Browser tab. Ask the user to click Done and tell you when to continue.",
+    "Share your live TabBraid page with the user. Send the URL as a Markdown link to TobbyInbox's "
+    "Browser tab. End your turn and ask the user to click Done and tell you when to continue.",
     {"runtime_id": STRING, "instructions": {**STRING, "maxLength": 1000}},
     ("runtime_id", "instructions"),
 )
@@ -430,6 +438,8 @@ async def serve(
                 if invalid is not None:
                     return result({"error": "Invalid tool arguments."}, error=True)
                 try:
+                    if name == GUIDE_TOOL.name:
+                        return result({"instructions": CHAT_GUIDES[args["topic"]]})
                     if name == SHARE_TOOL.name and share:
                         return result({"url": await share.start(**args)})
                     if name in TASK_TOOLS:

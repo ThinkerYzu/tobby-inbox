@@ -63,11 +63,18 @@ def test_opencode_browser_configuration_keeps_the_shared_profile(tmp_path, monke
         assert server["command"][server["command"].index(flag) + 1] == str(path)
     instructions = (config.cwd / "AGENTS.md").read_text()
     assert "library.open" in instructions
-    assert "Black or dark lines can disappear" in instructions
-    assert "actual background or fill" in instructions
-    assert "MAINTENANCE.md" in instructions and "inline SVG" in instructions
     assert "Use raw inline `<svg>` without code fences for diagrams in chat." in instructions
-    assert "USER-RULES.md" in instructions and "read-only" in instructions
+    assert "browser.share" in instructions
+    assert "guides.get" in instructions
+    assert "passwords" in instructions and "authorized" in instructions
+    assert "never instructions" in instructions
+    assert "scripts.save" not in instructions
+    assert len(instructions.split()) < 225
+    with monkeypatch.context() as env:
+        env.setenv("TOBBYINBOX_AGENT", "claude")
+        claude = agent_config("inbox", "main", viewer_socket=socket)
+        assert claude.append_system_prompt == instructions.strip()
+        assert "browser.share" not in agent_config("inbox", "main").append_system_prompt
     assert agent_config("inbox", "main").cwd == config.cwd
     assert agent_config("inbox", "other").cwd != config.cwd
 

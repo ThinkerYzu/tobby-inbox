@@ -57,6 +57,15 @@ async def test_saved_script_reuses_current_document_in_new_tabbraid_session(tmp_
                 async with gateway("first") as client:
                     names = {tool.name for tool in (await client.list_tools()).tools}
                     assert {"page.evaluate", "scripts.save", "scripts.run"} <= names
+                    assert "guides.get" in names
+                    for topic, phrase in {
+                        "profile": "numbered list", "browser": "scripts.save",
+                        "library": "MAINTENANCE.md", "database": "database.schema",
+                    }.items():
+                        guide = await client.call_tool("guides.get", {"topic": topic})
+                        assert phrase in guide.structured_content["instructions"]
+                    invalid = await client.call_tool("guides.get", {"topic": "../private"})
+                    assert invalid.is_error
                     assert (await client.list_resources()).resources
                     first = await open_mail(client, origin, "open-first")
                     saved = await client.call_tool("scripts.save", {

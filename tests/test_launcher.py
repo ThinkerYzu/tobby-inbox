@@ -154,3 +154,26 @@ def test_setup_codex_uses_instance_home_and_prompts_only_in_a_terminal(tmp_path,
     assert len(logins) == (1 if interactive else 0)
     if not interactive:
         assert "--sign-in to renew it" in capsys.readouterr().err
+
+
+def test_install_codex_adds_the_code_mode_host_beside_codex(tmp_path, monkeypatch):
+    module = flatpak_launcher(monkeypatch)
+    installed = []
+
+    def install_release(directory, **release):
+        installed.append(release)
+        return directory / release["version"] / release["command"]
+
+    monkeypatch.setitem(module["install_codex"].__globals__, "install_release", install_release)
+    codex = module["install_codex"](tmp_path)
+    assert codex == tmp_path / "0.179.0" / "codex"
+    assert [release["command"] for release in installed] == ["codex-code-mode-host", "codex"]
+    assert all(release["version"] == module["CODEX_VERSION"] for release in installed)
+    assert installed[0]["url"].endswith("/rust-v0.179.0/codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz")
+    assert installed[0]["sha256"] == module["CODEX_HOST_SHA256"]
+
+
+def test_flatpak_and_package_pass_the_same_codex_settings(monkeypatch):
+    from tobbyinbox import browser
+
+    assert flatpak_launcher(monkeypatch)["CODEX_CONFIG_ARGS"] == browser.CODEX_CONFIG_ARGS

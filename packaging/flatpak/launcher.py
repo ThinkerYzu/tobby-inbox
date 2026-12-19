@@ -41,6 +41,13 @@ CODEX_MEMBER = "codex-x86_64-unknown-linux-musl"
 CODEX_URL = (
     f"https://github.com/openai/codex/releases/download/rust-v{CODEX_VERSION}/{CODEX_MEMBER}.tar.gz"
 )
+# Codex models call every tool, MCP tools included, from JavaScript run by this
+# helper, which Codex looks for next to its own executable.
+CODEX_HOST_SHA256 = "38d6eed0a9bd7c7aad9d038c9a9c3bad36edf669b9523aec4723abef11b3763a"
+CODEX_HOST_MEMBER = "codex-code-mode-host-x86_64-unknown-linux-musl"
+CODEX_HOST_URL = (
+    f"https://github.com/openai/codex/releases/download/rust-v{CODEX_VERSION}/{CODEX_HOST_MEMBER}.tar.gz"
+)
 # Passed to every Codex process, including chat and scheduled app-servers.
 # The file store keeps the sign-in inside CODEX_HOME rather than a host keyring.
 CODEX_CONFIG_ARGS = (
@@ -94,6 +101,15 @@ def install_opencode(directory: Path) -> Path:
 
 
 def install_codex(directory: Path) -> Path:
+    """Install the pinned Codex executable and its code-mode host side by side.
+
+    The host is checked on its own, so an install made before it was pinned
+    gains it at the next launch.
+    """
+    install_release(
+        directory, name="Codex code-mode host", version=CODEX_VERSION, url=CODEX_HOST_URL,
+        sha256=CODEX_HOST_SHA256, member=CODEX_HOST_MEMBER, command="codex-code-mode-host",
+    )
     return install_release(
         directory, name="Codex", version=CODEX_VERSION, url=CODEX_URL,
         sha256=CODEX_SHA256, member=CODEX_MEMBER, command="codex",

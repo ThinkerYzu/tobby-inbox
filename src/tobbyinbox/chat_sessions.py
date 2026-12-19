@@ -4,7 +4,9 @@ import asyncio
 from hashlib import sha256
 from pathlib import Path
 
-from r2d2box import AgentConfig, AgentHost, AgentProxy, FileTranscriptStore, Session, SessionInfo, SubmitRejected
+from r2d2box import (
+    AgentConfig, AgentHost, AgentProxy, FileTranscriptStore, ProxyStartError, Session, SessionInfo, SubmitRejected,
+)
 
 from tobbyinbox.browser import BrowserAgentConfig
 
@@ -12,6 +14,10 @@ CHAT_TOPIC = "inbox"
 MAIN_SESSION = "main"
 SESSION_COOKIE = "tobbyinbox_session"
 BROWSER_READY_TIMEOUT = 12
+CODEX_SIGN_IN_MESSAGE = (
+    "Codex is not signed in with a ChatGPT account. Quit TobbyInbox, then run it in a terminal "
+    "with --sign-in to sign in again."
+)
 CHAT_OPENING_PROMPT = (
     "Open the user profile with library.open and welcome the user. If any essential profile "
     "questions are unanswered, present the short questionnaire. Otherwise, briefly ask what "
@@ -65,7 +71,14 @@ class ChatHost(AgentHost):
         return session
 
     async def start_proxy(self, config: AgentConfig, resume: str | None, tag: str) -> AgentProxy:
-        proxy = await super().start_proxy(config, resume, tag)
+        try:
+            proxy = await super().start_proxy(config, resume, tag)
+        except ProxyStartError as error:
+            # agent-proxy refuses a missing or non-ChatGPT login before `ready`. Rejecting
+            # the prompt also keeps r2d2box from replacing the saved thread with a new one.
+            if config.agent == "codex" and "not ChatGPT" in str(error):
+                raise SubmitRejected(CODEX_SIGN_IN_MESSAGE) from error
+            raise
         if not isinstance(config, BrowserAgentConfig) or config.browser_ready is None:
             return proxy
 

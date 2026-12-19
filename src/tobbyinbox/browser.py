@@ -14,6 +14,30 @@ from r2d2box import AgentConfig
 from tobbyinbox.library import USER_PROFILE
 
 
+AGENTS = ("claude", "opencode", "codex")
+
+# Passed to every Codex process. The Flatpak launcher keeps its own copy, because
+# the regular bundle runs a published wheel that may predate this one.
+# The file store keeps the sign-in inside CODEX_HOME rather than a host keyring.
+CODEX_CONFIG_ARGS = (
+    "-c", 'cli_auth_credentials_store="file"',
+    "-c", 'forced_login_method="chatgpt"',
+    "-c", "check_for_update_on_startup=false",
+)
+# agent-proxy removes these from Codex's environment so it bills the ChatGPT plan.
+CODEX_SECRET_NAMES = frozenset({"OPENAI_API_KEY", "CODEX_API_KEY"})
+# Codex features that give the model tools or start background services.
+# Only the application MCP servers may act, as with the other backends.
+CODEX_DISABLED_FEATURES = (
+    "shell_tool", "unified_exec", "view_image", "browser_use", "browser_use_external",
+    "computer_use", "apps", "plugins", "image_generation", "in_app_browser", "goals",
+    "multi_agent", "tool_suggest", "hooks", "daemon_auto_start", "daemon_updates",
+    "in_app_updates", "sleep_tool", "skill_mcp_dependency_install", "mcp_connection_sharing",
+    # Start MCP servers with the thread. Chat waits for TabBraid before its first prompt.
+    "mcp_lazy_stdio_startup",
+)
+
+
 @dataclass(frozen=True, kw_only=True)
 class BrowserAgentConfig(AgentConfig):
     browser_ready: Path | None
@@ -35,6 +59,8 @@ def tabbraid_command() -> str:
 def agent_config(topic: str, session: str, *, viewer_socket: Path | None = None) -> BrowserAgentConfig:
     state = state_path()
     agent = os.environ.get("TOBBYINBOX_AGENT", "claude")
+    if agent not in AGENTS:
+        raise ValueError(f"Unknown agent backend {agent!r}")
     work_dir = state / "agent"
     if agent == "opencode":
         key = hashlib.sha256(f"{topic}\0{session}".encode()).hexdigest()
@@ -78,6 +104,11 @@ def agent_config(topic: str, session: str, *, viewer_socket: Path | None = None)
         )
     ready = work_dir / f"mcp-ready-{secrets.token_hex(12)}"
     command.extend(("--ready-file", str(ready)))
+    if agent == "codex":
+        return BrowserAgentConfig(
+            browser_ready=ready, agent=agent, cwd=work_dir, append_system_prompt=prompt,
+            extra_args=codex_args({"tabbraid": command}),
+        )
     return BrowserAgentConfig(
         browser_ready=ready,
         agent=agent,
@@ -104,6 +135,36 @@ def agent_config(topic: str, session: str, *, viewer_socket: Path | None = None)
             }),
         ],
     )
+
+
+def codex_args(servers: dict[str, list[str]]) -> list[str]:
+    """Return agent-proxy arguments that leave a Codex model only the given MCP servers.
+
+    Each server maps a name to its command line. Codex starts MCP servers with a
+    reduced environment, so the current variable names are forwarded by name;
+    values on the command line would be visible to other local processes. Every
+    server is required: a failed start stops the agent instead of running without it.
+    """
+    args = list(CODEX_CONFIG_ARGS)
+    for feature in CODEX_DISABLED_FEATURES:
+        args.extend(("-c", f"features.{feature}=false"))
+    args.extend(("-c", 'web_search="disabled"', "-c", "skills.include_instructions=false"))
+    # Codex models still get apply_patch and sub-agent tools from the model catalog.
+    # A read-only sandbox makes Codex reject file changes itself, without bubblewrap.
+    # Sub-agents cannot start the MCP servers the parent holds, so they cannot act.
+    args.extend(("--sandbox", "read-only"))
+    forwarded = json.dumps(sorted(name for name in os.environ if name not in CODEX_SECRET_NAMES))
+    for name, command in servers.items():
+        prefix = f"mcp_servers.{name}"
+        args.extend((
+            "-c", f"{prefix}.command={json.dumps(command[0])}",
+            "-c", f"{prefix}.args={json.dumps(command[1:])}",
+            "-c", f"{prefix}.env_vars={forwarded}",
+            "-c", f"{prefix}.required=true",
+            # Read-only mode would otherwise ask for approval, which "never" refuses.
+            "-c", f'{prefix}.default_tools_approval_mode="approve"',
+        ))
+    return args
 
 
 def opencode_args() -> list[str]:

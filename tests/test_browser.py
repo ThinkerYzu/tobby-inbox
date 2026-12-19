@@ -2,14 +2,16 @@ import asyncio
 import json
 from pathlib import Path
 import sys
+import tomllib
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from r2d2box import AgentHost, SubmitRejected
+from r2d2box import AgentHost, ProxyStartError, SubmitRejected
+from r2d2box.config import build_argv
 
-from tobbyinbox.browser import agent_config, profile_path
+from tobbyinbox.browser import CODEX_CONFIG_ARGS, agent_config, profile_path
 from tobbyinbox.chat_sessions import ChatHost, ChatTranscriptStore
 
 
@@ -77,6 +79,83 @@ def test_opencode_browser_configuration_keeps_the_shared_profile(tmp_path, monke
         assert "browser.share" not in agent_config("inbox", "main").append_system_prompt
     assert agent_config("inbox", "main").cwd == config.cwd
     assert agent_config("inbox", "other").cwd != config.cwd
+
+
+def codex_settings(args: list[str]) -> dict:
+    """Parse the `-c key=value` pairs the way Codex does, as TOML."""
+    settings = {}
+    for flag, value in zip(args, args[1:]):
+        if flag == "-c":
+            key, raw = value.split("=", 1)
+            settings[key] = tomllib.loads(f"value = {raw}")["value"]
+    return settings
+
+
+def test_codex_browser_configuration_allows_only_tabbraid(tmp_path, monkeypatch):
+    monkeypatch.setenv("TOBBYINBOX_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("TOBBYINBOX_AGENT", "codex")
+    monkeypatch.setenv("OPENAI_API_KEY", "secret-value")
+    socket = tmp_path / "view.sock"
+
+    config = agent_config("inbox", "main", viewer_socket=socket)
+    assert config.agent == "codex"
+    assert config.mcp_config is None and not config.allowed_tools
+    assert config.bypass_permissions is True
+    assert config.browser_ready.parent == config.cwd
+    with monkeypatch.context() as env:
+        env.setenv("TOBBYINBOX_AGENT", "claude")
+        assert agent_config("inbox", "main", viewer_socket=socket).append_system_prompt == config.append_system_prompt
+
+    args = list(config.extra_args)
+    assert args[:len(CODEX_CONFIG_ARGS)] == list(CODEX_CONFIG_ARGS)
+    assert args[args.index("--sandbox") + 1] == "read-only"
+    settings = codex_settings(args)
+    for feature in ("shell_tool", "unified_exec", "apps", "plugins", "multi_agent", "mcp_lazy_stdio_startup"):
+        assert settings[f"features.{feature}"] is False
+    assert settings["web_search"] == "disabled"
+    assert settings["skills.include_instructions"] is False
+    assert [key for key in settings if key.startswith("mcp_servers.")] == [
+        f"mcp_servers.tabbraid.{name}"
+        for name in ("command", "args", "env_vars", "required", "default_tools_approval_mode")
+    ]
+    command = [settings["mcp_servers.tabbraid.command"], *settings["mcp_servers.tabbraid.args"]]
+    assert command[:3] == [sys.executable, "-m", "tobbyinbox.browser_mcp"]
+    for flag, path in [("--profile", profile_path()), ("--viewer-socket", socket), ("--ready-file", config.browser_ready)]:
+        assert command[command.index(flag) + 1] == str(path)
+    forwarded = settings["mcp_servers.tabbraid.env_vars"]
+    assert "TOBBYINBOX_STATE_DIR" in forwarded and "OPENAI_API_KEY" not in forwarded
+    assert "secret-value" not in " ".join(args)
+    assert settings["mcp_servers.tabbraid.required"] is True
+    assert settings["mcp_servers.tabbraid.default_tools_approval_mode"] == "approve"
+
+    argv = build_argv(config, "thread-id")
+    assert argv[:3] == ["agent-proxy", "--agent", "codex"]
+    assert argv[argv.index("--resume") + 1] == "thread-id"
+
+
+def test_unknown_agent_is_refused_instead_of_running_claude(tmp_path, monkeypatch):
+    monkeypatch.setenv("TOBBYINBOX_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("TOBBYINBOX_AGENT", "codx")
+    with pytest.raises(ValueError, match="Unknown agent backend 'codx'"):
+        agent_config("inbox", "main")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("agent", ["codex", "claude"])
+async def test_codex_sign_in_refusal_reads_as_a_renewal_step(tmp_path, monkeypatch, agent):
+    monkeypatch.setenv("TOBBYINBOX_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("TOBBYINBOX_AGENT", agent)
+    config = agent_config("inbox", "main")
+    host = ChatHost(agent_config, build_prompt=None, store=ChatTranscriptStore(tmp_path))
+    refusal = ProxyStartError(
+        "agent-proxy refused to start: codex is signed in with no account, not ChatGPT; "
+        "agent-proxy will not bill per token (run `codex login` with ChatGPT)"
+    )
+    monkeypatch.setattr(AgentHost, "start_proxy", AsyncMock(side_effect=refusal))
+
+    expected = (SubmitRejected, "--sign-in") if agent == "codex" else (ProxyStartError, "not ChatGPT")
+    with pytest.raises(expected[0], match=expected[1]):
+        await host.start_proxy(config, "thread-id", "inbox/main")
 
 
 @pytest.mark.anyio

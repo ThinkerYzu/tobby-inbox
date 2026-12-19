@@ -2,6 +2,9 @@
 
 import asyncio
 from hashlib import sha256
+import json
+import logging
+import os
 from pathlib import Path
 
 from r2d2box import (
@@ -9,6 +12,8 @@ from r2d2box import (
 )
 
 from tobbyinbox.browser import BrowserAgentConfig
+
+_log = logging.getLogger(__name__)
 
 CHAT_TOPIC = "inbox"
 MAIN_SESSION = "main"
@@ -29,6 +34,7 @@ class ChatTranscriptStore(FileTranscriptStore):
     def __init__(self, root: Path) -> None:
         super().__init__(root)
         self._created = root / ".created"
+        self._agents = root / ".agents"
 
     def _markers(self, topic: str) -> Path:
         return self._created / sha256(topic.encode()).hexdigest()
@@ -52,9 +58,46 @@ class ChatTranscriptStore(FileTranscriptStore):
                 continue
         return sorted(sessions.values(), key=lambda info: info.last_active, reverse=True)
 
+    def _agent_file(self, topic: str, session: str) -> Path:
+        return (self._agents / sha256(topic.encode()).hexdigest()
+                / f"{sha256(session.encode()).hexdigest()}.json")
+
+    def save_agent(self, topic: str, session: str, agent: str, agent_session_id: str) -> None:
+        """Record which backend conversation a chat session continues after a restart.
+
+        Written to a temporary file and renamed, so a crash mid-write leaves the
+        previous record rather than a truncated one.
+        """
+        path = self._agent_file(topic, session)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        temporary.write_text(json.dumps({"agent": agent, "id": agent_session_id}), encoding="utf-8")
+        os.replace(temporary, path)
+
+    def load_agent(self, topic: str, session: str) -> tuple[str | None, str | None]:
+        """The saved (backend, conversation id) of a chat session, or (None, None).
+
+        State from before this record existed has no file and starts a new backend
+        conversation, as it always did. An unreadable record costs only the resume.
+        """
+        path = self._agent_file(topic, session)
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            agent, agent_session_id = record["agent"], record["id"]
+        except FileNotFoundError:
+            return None, None
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            _log.warning("ignoring unreadable backend record %s: %s", path, error)
+            return None, None
+        if not (isinstance(agent, str) and agent and isinstance(agent_session_id, str) and agent_session_id):
+            _log.warning("ignoring incomplete backend record %s", path)
+            return None, None
+        return agent, agent_session_id
+
     async def clear(self, topic: str, session: str) -> None:
         await super().clear(topic, session)
         self._marker(topic, session).unlink(missing_ok=True)
+        self._agent_file(topic, session).unlink(missing_ok=True)
 
 
 class ChatHost(AgentHost):
@@ -64,13 +107,39 @@ class ChatHost(AgentHost):
         super().__init__(agent_config, build_prompt=build_prompt, store=store, opening_prompt=opening_prompt)
         self._profile_lock = asyncio.Lock()
         self._profile_owner: Session | None = None
+        # r2d2box labels each start "topic/session"; map it back without parsing.
+        self._sessions_by_tag: dict[str, tuple[str, str]] = {}
 
     async def create_session(self, topic: str) -> Session:
         session = await super().create_session(topic)
         self.store.remember(topic, session.name)
         return session
 
+    def _make(self, topic: str, name: str) -> Session:
+        # r2d2box keeps a session's backend conversation id in memory only. Seed
+        # it from the store so a chat continues the same Claude session, Codex
+        # thread or OpenCode session after a server restart. r2d2box's own logic
+        # then applies unchanged: a failed resume is retried, then starts fresh,
+        # and a session whose saved backend differs from the configured one
+        # starts a new conversation instead of resuming a foreign id.
+        session = super()._make(topic, name)
+        self._sessions_by_tag[f"{topic}/{name}"] = (topic, name)
+        session.agent, session.agent_session_id = self.store.load_agent(topic, name)
+        return session
+
     async def start_proxy(self, config: AgentConfig, resume: str | None, tag: str) -> AgentProxy:
+        proxy = await self._start_ready_proxy(config, resume, tag)
+        # Session adopts this proxy's id as soon as start_proxy returns, so save it now.
+        key = self._sessions_by_tag.get(tag)
+        if key is None:
+            return proxy
+        try:
+            self.store.save_agent(*key, proxy.agent, proxy.session_id)
+        except OSError:
+            _log.exception("could not save the backend conversation of %s", tag)
+        return proxy
+
+    async def _start_ready_proxy(self, config: AgentConfig, resume: str | None, tag: str) -> AgentProxy:
         try:
             proxy = await super().start_proxy(config, resume, tag)
         except ProxyStartError as error:

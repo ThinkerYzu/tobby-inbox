@@ -34,32 +34,70 @@ OPENCODE_URL = (
 )
 
 
-def install_opencode(directory: Path) -> Path:
-    binary = directory / OPENCODE_VERSION / "opencode"
+CODEX_VERSION = "0.179.0"
+# SHA-256 of the release archive, matching GitHub's published asset digest.
+CODEX_SHA256 = "8b465d21c85547983e2b4c789f5c05075b746fcff7cd67455b65481c78c93e74"
+CODEX_MEMBER = "codex-x86_64-unknown-linux-musl"
+CODEX_URL = (
+    f"https://github.com/openai/codex/releases/download/rust-v{CODEX_VERSION}/{CODEX_MEMBER}.tar.gz"
+)
+# Passed to every Codex process, including chat and scheduled app-servers.
+# The file store keeps the sign-in inside CODEX_HOME rather than a host keyring.
+CODEX_CONFIG_ARGS = (
+    "-c", 'cli_auth_credentials_store="file"',
+    "-c", 'forced_login_method="chatgpt"',
+    "-c", "check_for_update_on_startup=false",
+)
+
+
+def install_release(
+    directory: Path, *, name: str, version: str, url: str, sha256: str, member: str, command: str,
+) -> Path:
+    """Download a pinned release archive once and return its extracted executable.
+
+    The archive is checked against its pinned SHA-256 before the single member is
+    extracted to directory/<version>/<command>. A lock serializes concurrent
+    launches of the same home; later launches reuse the binary without a download.
+    """
+    binary = directory / version / command
     directory.mkdir(parents=True, mode=0o700, exist_ok=True)
     with (directory / ".install.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if not binary.is_file():
-            print(f"Downloading OpenCode {OPENCODE_VERSION}…", flush=True)
+            print(f"Downloading {name} {version}…", flush=True)
             with TemporaryDirectory(dir=directory) as temporary:
-                archive = Path(temporary) / "opencode.tar.gz"
-                with urlopen(OPENCODE_URL, timeout=30) as response, archive.open("wb") as output:
+                archive = Path(temporary) / "release.tar.gz"
+                with urlopen(url, timeout=30) as response, archive.open("wb") as output:
                     shutil.copyfileobj(response, output)
                 with archive.open("rb") as source:
                     digest = hashlib.file_digest(source, "sha256").hexdigest()
-                if digest != OPENCODE_SHA256:
-                    raise ValueError("The OpenCode archive does not match the release checksum.")
-                executable = Path(temporary) / "opencode"
+                if digest != sha256:
+                    raise ValueError(f"The {name} archive does not match the release checksum.")
+                executable = Path(temporary) / "executable"
                 with tarfile.open(archive) as release:
-                    member = release.getmember("opencode")
-                    if not member.isfile():
-                        raise ValueError("The OpenCode release is missing its executable.")
-                    with release.extractfile(member) as source, executable.open("wb") as output:
+                    entry = release.getmember(member)
+                    if not entry.isfile():
+                        raise ValueError(f"The {name} release is missing its executable.")
+                    with release.extractfile(entry) as source, executable.open("wb") as output:
                         shutil.copyfileobj(source, output)
                 executable.chmod(0o700)
                 binary.parent.mkdir(mode=0o700, exist_ok=True)
                 executable.replace(binary)
     return binary
+
+
+def install_opencode(directory: Path) -> Path:
+    return install_release(
+        directory, name="OpenCode", version=OPENCODE_VERSION, url=OPENCODE_URL,
+        sha256=OPENCODE_SHA256, member="opencode", command="opencode",
+    )
+
+
+def install_codex(directory: Path) -> Path:
+    return install_release(
+        directory, name="Codex", version=CODEX_VERSION, url=CODEX_URL,
+        sha256=CODEX_SHA256, member=CODEX_MEMBER, command="codex",
+    )
 
 
 def supports_opencode() -> bool:
@@ -70,6 +108,24 @@ def supports_opencode() -> bool:
         hasattr(browser, "opencode_args")
         and getattr(config, "OPENCODE_AGENT", None) == "opencode"
         and find_spec("agentproxy.opencode_cli") is not None
+    )
+
+
+def supports_codex() -> bool:
+    """Whether this build's chat and scheduler can drive Codex.
+
+    Chat support provides browser.codex_args and scheduled-run support provides
+    scheduled_run.codex_result. Until both exist, --agent codex is refused so the
+    launcher never saves a backend the app cannot start.
+    """
+    from r2d2box import config
+    from tobbyinbox import browser, scheduled_run
+
+    return (
+        hasattr(browser, "codex_args")
+        and hasattr(scheduled_run, "codex_result")
+        and getattr(config, "CODEX_AGENT", None) == "codex"
+        and find_spec("agentproxy.codex_cli") is not None
     )
 
 
@@ -229,13 +285,82 @@ def setup_claude(data: Path, *, sign_in: bool, interactive: bool) -> Path:
 
 
 
+def codex_environment(codex: Path) -> None:
+    """Point agent-proxy and every Codex process at this instance's binary and home.
+
+    CODEX_HOME under XDG_CONFIG_HOME holds the sign-in, threads and logs, so each
+    Flatpak home (for example each LAN instance) has its own Codex login.
+    """
+    home = Path(os.environ["XDG_CONFIG_HOME"]) / "codex"
+    home.mkdir(parents=True, mode=0o700, exist_ok=True)
+    os.environ["CODEX_HOME"] = str(home)
+    os.environ["AGENTPROXY_CODEX_BIN"] = str(codex)
+
+
+def codex_sign_in_reason(codex: Path) -> str | None:
+    """Return why Codex needs sign-in, or None when it is usable or the check failed.
+
+    With forced_login_method=chatgpt, `codex login status` exits 1 and prints
+    "Not logged in" for a missing login and for an API-key login. Its output can
+    include a masked key or account details, so it is never echoed. Codex 0.179.0
+    writes the status to stderr, next to any warnings.
+    """
+    try:
+        result = subprocess.run(
+            [codex, *CODEX_CONFIG_ARGS, "login", "status"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10,
+        )
+        lines = [line.strip() for line in result.stdout.splitlines()]
+        if result.returncode == 1 and any(line.startswith("Not logged in") for line in lines):
+            return "Codex is signed out."
+        if result.returncode != 0:
+            raise ValueError("Unexpected Codex login status")
+        if "Logged in using ChatGPT" not in lines:
+            return "Codex is not signed in with a ChatGPT account."
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        print("Could not check Codex sign-in. Use --sign-in to renew it manually.", file=sys.stderr)
+    return None
+
+
+def choose_codex_sign_in() -> list[str]:
+    print("Codex signs in with a ChatGPT account and uses that plan. API keys are not accepted.")
+    while True:
+        choice = input(
+            "Sign in with [1] a device code on any browser, [2] a browser on this computer (default 1): "
+        ).strip().lower()
+        if choice in ("", "1", "device"):
+            return ["--device-auth"]
+        if choice in ("2", "browser"):
+            # The browser returns to Codex's callback server on 127.0.0.1:1455.
+            return []
+        print("Enter 1 for a device code or 2 for a browser on this computer.")
+
+
+def setup_codex(data: Path, *, sign_in: bool, interactive: bool) -> Path:
+    """Install Codex, select this instance's CODEX_HOME and keep its sign-in usable.
+
+    A missing or unusable login starts sign-in only in a terminal; other launches
+    print renewal instructions and continue, so unattended starts never prompt.
+    """
+    codex = install_codex(data / "codex-cli")
+    codex_environment(codex)
+    reason = None if sign_in else codex_sign_in_reason(codex)
+    if reason:
+        print(reason, file=sys.stderr)
+    if sign_in or (reason and interactive):
+        subprocess.run([codex, *CODEX_CONFIG_ARGS, "login", *choose_codex_sign_in()], check=True)
+    elif reason:
+        print("Run TobbyInbox in a terminal with --sign-in to renew it.", file=sys.stderr)
+    return codex
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__,
         allow_abbrev=False,
     )
     parser.add_argument("--access-token", help="Use this token for the local web UI")
-    parser.add_argument("--agent", choices=("claude", "opencode"), help="Select and remember an agent backend")
+    parser.add_argument("--agent", choices=("claude", "opencode", "codex"), help="Select and remember an agent backend")
     parser.add_argument("--configure-agent", action="store_true", help="Run setup for the selected backend")
     parser.add_argument("--sign-in", action="store_true", help="Start sign-in for the selected backend")
     parser.add_argument("--model", help="Remember an OpenCode local model or a provider/model in hosted mode")
@@ -257,7 +382,11 @@ def main() -> None:
 
     preferences = Path(os.environ["TOBBYINBOX_STATE_DIR"]).resolve() / "agent-backend.json"
     interactive = sys.stdin.isatty()
-    available = ("claude", "opencode") if supports_opencode() else ("claude",)
+    available = (
+        "claude",
+        *(("opencode",) if supports_opencode() else ()),
+        *(("codex",) if supports_codex() else ()),
+    )
     try:
         try:
             saved = json.loads(preferences.read_text())
@@ -268,7 +397,9 @@ def main() -> None:
         previous = saved.get("agent")
         agent = args.agent or previous or choose_agent(available)
         if agent not in available:
-            parser.error(f"Backend {agent!r} is unavailable in this bundle. Use --agent claude or build with --local-agents.")
+            hint = ("This build's chat and scheduler do not support Codex yet." if agent == "codex"
+                    else "Build with --local-agents.")
+            parser.error(f"Backend {agent!r} is unavailable in this bundle. {hint} Use --agent claude.")
         if args.model is not None and agent != "opencode":
             parser.error("--model requires OpenCode.")
         if (args.configure_agent or args.sign_in) and not interactive:
@@ -313,6 +444,8 @@ def main() -> None:
             if needs_save or opencode_settings.get(model_key) != model:
                 opencode_settings[model_key] = model
                 save_settings(config_path, opencode_settings)
+        elif agent == "codex":
+            executable = setup_codex(data, sign_in=args.sign_in or args.configure_agent, interactive=interactive)
         else:
             executable = setup_claude(data, sign_in=args.sign_in or args.configure_agent, interactive=interactive)
         # ai-crontab starts workers with a reduced environment. Record the sandbox
@@ -335,7 +468,8 @@ def main() -> None:
     except (OSError, ValueError, EOFError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Could not configure the agent backend: {error}\n")
 
-    print(f"Agent backend: {'OpenCode' if agent == 'opencode' else 'Claude Code'}", flush=True)
+    backend_names = {"claude": "Claude Code", "opencode": "OpenCode", "codex": "Codex"}
+    print(f"Agent backend: {backend_names[agent]}", flush=True)
     os.environ["TOBBYINBOX_AGENT"] = agent
     os.environ["TOBBYINBOX_OPENCODE_ALLOW_HOSTED"] = "1" if hosted else "0"
     if agent == "opencode" and not hosted and local_url:

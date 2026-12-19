@@ -96,3 +96,61 @@ def test_scheduler_limit_rejects_invalid_or_conflicting_options():
             parser.parse_args(["--max-concurrent-runs", invalid])
     with pytest.raises(SystemExit):
         parser.parse_args(["--max-concurrent-runs", "3", "--reset-personal-data"])
+
+
+def flatpak_launcher(monkeypatch):
+    """Load the Flatpak launcher module without running main()."""
+    monkeypatch.setitem(sys.modules, "tobbyinbox_server", launcher)
+    script = Path(__file__).resolve().parents[1] / "packaging/flatpak/launcher.py"
+    return runpy.run_path(str(script))
+
+
+def fake_codex(tmp_path, *, status: str, code: int) -> Path:
+    """Write a codex stub whose `login status` prints to stderr, like Codex 0.179.0."""
+    codex = tmp_path / "codex"
+    codex.write_text(
+        "#!/bin/sh\n"
+        f'echo "$@" >> "{tmp_path}/calls"\n'
+        'case "$*" in *"login status"*) '
+        f"echo 'WARNING: test warning' >&2; printf '%s\\n' '{status}' >&2; exit {code};; esac\n"
+    )
+    codex.chmod(0o700)
+    return codex
+
+
+@pytest.mark.parametrize("status, code, reason", [
+    ("Logged in using ChatGPT", 0, None),
+    ("Not logged in", 1, "Codex is signed out."),
+    ("Logged in using access token", 0, "Codex is not signed in with a ChatGPT account."),
+    ("Error checking login status: broken", 1, None),
+])
+def test_codex_sign_in_reason_reads_status_without_echoing_it(
+    tmp_path, monkeypatch, capsys, status, code, reason,
+):
+    module = flatpak_launcher(monkeypatch)
+    codex = fake_codex(tmp_path, status=status, code=code)
+    assert module["codex_sign_in_reason"](codex) == reason
+    output = capsys.readouterr()
+    assert status not in output.out + output.err
+    calls = (tmp_path / "calls").read_text()
+    assert 'forced_login_method="chatgpt"' in calls and 'cli_auth_credentials_store="file"' in calls
+    if reason is None and code:
+        assert "Could not check Codex sign-in" in output.err
+
+
+@pytest.mark.parametrize("interactive", [False, True])
+def test_setup_codex_uses_instance_home_and_prompts_only_in_a_terminal(tmp_path, monkeypatch, capsys, interactive):
+    module = flatpak_launcher(monkeypatch)
+    codex = fake_codex(tmp_path, status="Not logged in", code=1)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setitem(module["setup_codex"].__globals__, "install_codex", lambda directory: codex)
+    monkeypatch.setattr("builtins.input", lambda prompt: pytest.fail("Unexpected prompt") if not interactive else "")
+    assert module["setup_codex"](tmp_path / "data", sign_in=False, interactive=interactive) == codex
+    assert os.environ["CODEX_HOME"] == str(tmp_path / "config" / "codex")
+    assert os.environ["AGENTPROXY_CODEX_BIN"] == str(codex)
+    assert (tmp_path / "config" / "codex").stat().st_mode & 0o777 == 0o700
+    calls = (tmp_path / "calls").read_text().splitlines()
+    logins = [call for call in calls if call.endswith("login --device-auth")]
+    assert len(logins) == (1 if interactive else 0)
+    if not interactive:
+        assert "--sign-in to renew it" in capsys.readouterr().err

@@ -151,7 +151,10 @@ def test_signed_in_import(tmp_path, monkeypatch):
             return {"count": 0}
 
     def run(policy=origin):
-        args["permitted_origins"] = [policy or origin]
+        if policy == "omitted":
+            args.pop("permitted_origins", None)
+        else:
+            args["permitted_origins"] = [policy or origin]
         reply = asyncio.run(app_call("applications.run", args, APPLICATION_TOOLS,
                                      tmp_path, registry, page, runtime=Runtime(),
                                      share=SimpleNamespace(runtime_id="owned", close=lambda: None),
@@ -183,6 +186,11 @@ def test_signed_in_import(tmp_path, monkeypatch):
     assert check_import(page.value, dict(year=2025)) == "extraction_failed"
     assert check_import(page.value, dict(year=2026, start_index=10)) == "extraction_failed"
     page.value.update(import_status="records", orders=[{"id": "private"}])
+    assert run()["status"] == "success"
+    # A caller may narrow one run without changing the pinned default.
+    assert run("https://www.firstrade.com")["status"] == "denied"
+    assert run("omitted")["status"] == "success"
+    assert run("https://www.bankofamerica.com")["status"] == "denied"
     assert run()["status"] == "success"
     change = True
     assert run()["status"] == "extraction_failed"

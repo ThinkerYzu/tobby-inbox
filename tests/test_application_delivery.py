@@ -2,7 +2,9 @@
 import io
 import json
 import os
+import socket
 import sys
+import tempfile
 from contextlib import aclosing
 
 import pytest
@@ -138,3 +140,50 @@ async def test_pinned_browser_import(tmp_path):
             assert "private-" not in str(result)
             assert invoices(tmp_path) == [["private-A", 13], ["private-B", 27]]
             assert library_call(tmp_path, report).strip() == "private-A: 13\nprivate-B: 27"
+
+
+@pytest.mark.skipif(not candidate or not os.getenv("LIVE_BROWSER"), reason="live HTTPS opt-in")
+@pytest.mark.asyncio
+async def test_live_browser(tmp_path, monkeypatch, request):
+    from tobbyinbox.application_tools import application_call
+
+    monkeypatch.setenv("TOBBYINBOX_TABBRAID", candidate)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    denied = socket.socket()
+    request.addfinalizer(denied.close)
+    denied.bind(("127.0.0.1", 0))
+    denied.listen()
+    denied.setblocking(False)
+    port = denied.getsockname()[1]
+    origin = "https://example.com"
+    registry = prepare(tmp_path)
+    registry.save("title", origin, "read", "Title", {"type": "object"}, "",
+                  f"""async () => {{
+                      try {{ await fetch("https://127.0.0.1:{port}/"); }}
+                      catch (e) {{ return document.title; }}
+                      return "unexpected contact";
+                  }}""")
+    permissions = {"browser.run": ["page"]}
+    registry.save_application("live", description="Title", permissions=permissions,
+        dependencies={"page": dict(name="title", revision=1, origin=origin)},
+        sdk_version=1, input_schema={}, output_schema={},
+        source='async (_, api) => await api.browser.run("page", {})')
+    args = dict(name="live", revision=1, arguments={}, grants=permissions)
+    async with aclosing(ApplicationRuntime((candidate,))) as runtime:
+        result = await application_call("applications.run", args, tmp_path, registry, runtime)
+        assert result.get("summary") == "Example Domain", result
+    if old:
+        async with aclosing(ApplicationRuntime((old,))) as runtime:
+            refused = await application_call("applications.run", args, tmp_path, registry, runtime)
+            assert refused["status"] == "browser_policy_unavailable"
+            assert refused["operation_counts"] == {}
+    prompt = jobs.application_prompt(jobs.scheduler_config(tmp_path), **args, profile="a" * 64)
+    job = jobs.ApplicationJob(**json.loads(prompt.removeprefix(jobs.APPLICATION_JOB_PREFIX)))
+    result = await runner.application_result(tmp_path, job)
+    assert result.get("summary") == "Example Domain", result
+    with pytest.raises(BlockingIOError):
+        denied.accept()
+    assert not list(tmp_path.glob("tobby-app-*"))
+    with runner._lease(tmp_path / "profiles" / job.profile / ".viewer.lock",
+                       runner.fcntl.LOCK_EX, "busy"):
+        pass

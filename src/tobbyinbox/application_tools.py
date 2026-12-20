@@ -1,11 +1,13 @@
 """Agent-facing application operations. Only explicit inspection returns source."""
 import asyncio
+from contextlib import AsyncExitStack
 from time import monotonic
 from uuid import uuid4
 
 from jsonschema import Draft202012Validator
 from referencing import Registry
 
+from .application_browser import restricted_browser
 from .application_runtime import LIMITS, RuntimeFailure, _encode
 from .application_services import SDK, ApplicationServices
 
@@ -32,12 +34,24 @@ async def application_call(name, args, state, registry, runtime, *, browser=None
     if not matches(app["input_schema"], args["arguments"]):
         return {"error": "Invalid application input."}
 
+    async with AsyncExitStack() as stack:
+        unavailable = False
+        if browser is None and args["grants"].get("browser.run"):
+            browser = await stack.enter_async_context(restricted_browser(
+                runtime.command[0], registry, app, args["grants"], inline))
+            unavailable = browser is None
+        return await execute(state, registry, app, args, runtime, browser, inline, unavailable)
+
+
+async def execute(state, registry, app, args, runtime, browser, inline, unavailable):
     binding = ApplicationServices(state, registry, app, args["grants"], browser=browser, read_only=inline)
     started = monotonic()
     run_id = uuid4().hex
     status = "failed"
     reply = {}
     try:
+        if unavailable:
+            raise RuntimeFailure("browser_policy_unavailable")
         summary = await runtime.run(SDK, app["source"], args["arguments"],
                                     services=binding.services, requested=binding.requested)
         if len(_encode(summary, LIMITS["maxDepth"])) > LIMITS["summaryBytes"]:

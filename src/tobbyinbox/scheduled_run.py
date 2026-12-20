@@ -1,7 +1,7 @@
 """Run a scheduled application, browser script or agent prompt."""
 
 import asyncio
-from contextlib import AsyncExitStack, asynccontextmanager, aclosing
+from contextlib import AsyncExitStack, aclosing
 import fcntl
 from uuid import uuid4
 import json
@@ -23,7 +23,7 @@ from tobbyinbox.browser import (
 
 from tobbyinbox.scheduling import APPLICATION_JOB_PREFIX, ApplicationJob, BrowserJob, control_task
 from tobbyinbox.application_runtime import ApplicationRuntime, RuntimeFailure
-from tobbyinbox.application_tools import application_call
+from tobbyinbox.application_tools import application_call, restricted_browser
 from tobbyinbox.personal_data import _lease
 from tobbyinbox.scripts import ScriptRegistry, run_script
 
@@ -268,13 +268,6 @@ async def cancellable(run) -> str:
 AGENT_RESULTS = {"opencode": (opencode_result, "OpenCode"), "codex": (codex_result, "Codex")}
 
 
-@asynccontextmanager
-async def restricted_browser(profile, job):
-    # Only a policy-enforcing adapter may supply a BrowserSession.
-    raise RuntimeFailure("browser_policy_unavailable")
-    yield
-
-
 async def application_result(state, job):
     registry = ScriptRegistry(state / "scripts.sqlite3")
     status = "invalid_schedule"
@@ -289,7 +282,9 @@ async def application_result(state, job):
                     stack.enter_context(_lease(profile / ".viewer.lock", fcntl.LOCK_EX, "busy"))
                 except ValueError:
                     raise RuntimeFailure("profile_busy") from None
-                browser = await stack.enter_async_context(restricted_browser(profile, job))
+                browser = await stack.enter_async_context(restricted_browser(
+                    tabbraid_command(), registry, registry.get_application(job.name, job.revision),
+                    job.grants, False))
                 if not browser or not browser.authorize:
                     raise RuntimeFailure("browser_policy_unavailable")
         except PermissionError:

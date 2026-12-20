@@ -150,7 +150,8 @@ class ApplicationServices:
                                      secrets.token_hex(16), args, document_id=browser.document_id)
             if reply.is_error:
                 raise ValueError
-            value = reply.structured_content['value']
+            payload = reply.structured_content
+            value = payload.get('result', payload)['value']
             if 'output_schema' in pin:
                 Draft202012Validator(pin['output_schema'], registry=Registry()).validate(value)
             if writing:

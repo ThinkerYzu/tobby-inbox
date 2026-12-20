@@ -494,7 +494,7 @@ async def serve(
             policy = json.dumps([chat_origin])
             async with asyncio.timeout(10):
                 await probe(command, policy)
-            flags.extend(["--browser-origins", policy, "--profile", root + "/profile"])
+            flags.extend(["--browser-origins", policy, "--profile", str(profile), "--reuse-chat-profile"])
             env = {"XDG_CACHE_HOME": root}
         else:
             flags.extend(["--profile", str(profile)])

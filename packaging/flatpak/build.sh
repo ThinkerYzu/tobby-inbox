@@ -134,6 +134,11 @@ if [[ -n "$option" ]]; then
     if [[ "$#" == 3 ]]; then
         cp -- "$3" "$manifest_dir/"
         distributions+=(tabbraid)
+        # Local dev10 builds only. Leave the pinned release manifest unchanged.
+        if [[ ${3##*/} == tabbraid-0.1.6.dev10-* ]]; then
+            sed -i '/--only-binary=:all: tobbyinbox tabbraid/a\      - patch /app/venv/lib/python3.13/site-packages/mini_runtime/tools/view.py < chat-profile.patch
+            /- python-wheels.json/a\      - type: file\n        path: chat-profile.patch' "$manifest_dir/$app_id.yml"
+        fi
     fi
 
     python3 - "$manifest_dir" "${distributions[@]}" <<'PY'

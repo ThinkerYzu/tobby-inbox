@@ -152,6 +152,10 @@ def test_restricted_chat_startup(tmp_path, monkeypatch):
     origin = "https://www.amazon.com"
     probes = []
     roots = []
+    profile = tmp_path / "normal"
+    profile.mkdir()
+    marker = profile / "existing"
+    marker.write_text("saved")
 
     async def probe(command, policy):
         probes.append((command, policy))
@@ -160,7 +164,7 @@ def test_restricted_chat_startup(tmp_path, monkeypatch):
         assert probes == [("browser", '["https://www.amazon.com"]')]
         assert child.args[1:4] == ["--browser-origins", probes[0][1], "--profile"]
         root = Path(child.env["XDG_CACHE_HOME"])
-        assert root.is_dir() and child.args[4] == str(root / "profile")
+        assert root.is_dir() and child.args[4:] == [str(profile), "--reuse-chat-profile"]
         assert not (root / "profile").exists()
         roots.append(root)
 
@@ -169,4 +173,4 @@ def test_restricted_chat_startup(tmp_path, monkeypatch):
     asyncio.run(browser_mcp.serve("browser", tmp_path / "normal", tmp_path / "scripts.sqlite3",
                                   None, chat_origin=origin))
     assert len(roots) == 1 and not roots[0].exists()
-    assert not (tmp_path / "normal").exists()
+    assert marker.read_text() == "saved"

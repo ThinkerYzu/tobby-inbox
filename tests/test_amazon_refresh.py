@@ -29,13 +29,13 @@ async args => {
         contentWindow: {location: {pathname: '/your-orders/orders'}},
         contentDocument: {
           querySelectorAll() {
-            return Array.from({length: args.start_index ? 1 : 10}, (_, i) => ({
+            return Array.from({length: Math.min(10, COUNT - args.start_index)}, (_, i) => ({
               innerText: 'ORDER PLACED March 2, 2026 TOTAL $2.50 ORDER # 111-'
                 + (args.start_index + i) + ' Delivered March 5',
               querySelectorAll: () => [{innerText: 'Book'}]
             }))
           },
-          querySelector: () => ({classList: {contains: () => args.start_index > 0}})
+          querySelector: () => ({classList: {contains: () => args.start_index + 10 >= COUNT}})
         }
       }
     }
@@ -67,7 +67,7 @@ class Fixture:
             assert name == "page.evaluate"
             self.calls.append(params["args"])
             data = dict(value=await self.engine.run(
-                SDK, PAGE.replace("PARSER", params["script"]), params["args"]))
+                SDK, PAGE.replace("COUNT", str(self.count)).replace("PARSER", params["script"]), params["args"]))
         return SimpleNamespace(is_error=False, structured_content=data)
 
 
@@ -101,23 +101,28 @@ class Refresh(unittest.IsolatedAsyncioTestCase):
                 database_tool("database.execute", dict(statements=[dict(
                     sql="CREATE TABLE amazon_orders(order_date TEXT, order_id TEXT PRIMARY KEY, "
                         "total REAL, items TEXT, status TEXT, fetched_at TEXT)", params=[])]), state)
-                args = dict(name="amazon-orders-refresh", revision=3, arguments={"years": [2026]},
+                args = dict(name="amazon-orders-refresh", revision=4, arguments={"years": [2026]},
                             grants={"browser.run": ["orders"], "browser.send": ["orders"],
                                     "db.query": True, "db.batch": True})
-                for fresh in (11, 0):
-                    page.calls.clear()
-                    result = await application_call("applications.run", args, state, registry, runtime)
-                    self.assertIn("summary", result, result)
-                    year, = result["summary"]["years"]
-                    self.assertEqual(page.calls, [dict(year=2026, start_index=i) for i in (0, 10)])
-                    self.assertEqual((year["pages"], year["orders"], year["new_orders"],
-                                      year["new_total"], len(year["new_items"])),
-                                     (2, 11, fresh, fresh * 2.5, fresh))
-                    rows = database_tool("database.query", dict(
-                        sql="SELECT count(*), count(DISTINCT order_id), sum(total) FROM amazon_orders "
-                            "WHERE items='Book' AND order_date='2026-03-02' AND status='Delivered March 5'",
-                        params=[]), state)
-                    self.assertEqual(rows["rows"], [[11, 11, 27.5]])
+                for count in (11, 33, 65):
+                    database_tool("database.execute", dict(statements=[dict(
+                        sql="DELETE FROM amazon_orders", params=[])]), state)
+                    for fresh in (count, 0):
+                        page.count = count
+                        page.calls.clear()
+                        result = await application_call("applications.run", args, state, registry, runtime)
+                        self.assertIn("summary", result, result)
+                        year, = result["summary"]["years"]
+                        self.assertEqual(page.calls, [dict(year=2026, start_index=i) for i in range(0, count, 10)])
+                        self.assertEqual((year["pages"], year["orders"], year["new_orders"],
+                                          year["new_total"], len(year["new_items"])),
+                                         ((count + 9) // 10, count, fresh, fresh * 2.5, fresh))
+                        rows = database_tool("database.query", dict(
+                            sql="SELECT count(*), count(DISTINCT order_id), sum(total) FROM amazon_orders "
+                                "WHERE items='Book' AND order_date='2026-03-02' AND status='Delivered March 5'",
+                            params=[]), state)
+                        self.assertEqual(rows["rows"], [[count, count, count * 2.5]])
+                page.count = 11
                 script = registry.get("amazon-orders-year", 2)
                 standalone = (page, script, "fixture", "op", dict(year=2026, start_index=10))
                 reply = await run_script(*standalone)

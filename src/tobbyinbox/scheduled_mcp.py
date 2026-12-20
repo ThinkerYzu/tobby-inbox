@@ -11,14 +11,15 @@ from mcp.client.stdio import stdio_client
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
+from tobbyinbox.application_runtime import ApplicationRuntime
 from tobbyinbox.browser_mcp import (
-    GUIDE_TOOL, LIBRARY_TOOLS, SCRIPT_TOOLS, SHARE_TOOL, TASK_TOOLS, TODO_TOOLS, app_call, result,
+    APPLICATION_SCRIPT_TOOLS, GUIDE_TOOL, LIBRARY_TOOLS, SCRIPT_TOOLS, SHARE_TOOL, TASK_TOOLS, TODO_TOOLS, app_call, result,
 )
 from tobbyinbox.browser_share import BrowserShare, share_tools
 from tobbyinbox.personal_data import state_lease
 from tobbyinbox.scripts import ScriptRegistry
 
-TOOLS = {**LIBRARY_TOOLS, **SCRIPT_TOOLS, **TODO_TOOLS, GUIDE_TOOL.name: GUIDE_TOOL}
+TOOLS = {**APPLICATION_SCRIPT_TOOLS, **LIBRARY_TOOLS, **SCRIPT_TOOLS, **TODO_TOOLS, GUIDE_TOOL.name: GUIDE_TOOL}
 TOOLS.update({name: TASK_TOOLS[name] for name in ("results.delete", "notifications.delete")})
 
 
@@ -90,6 +91,7 @@ class RunBrowser:
 
 
 async def serve(state: Path, profile: Path, command: str, socket=None, run_id=None):
+    runtime = ApplicationRuntime((command or "tabbraid",))
     browser = RunBrowser(command, profile)
     registry = ScriptRegistry(state / "scripts.sqlite3")
     try:
@@ -137,7 +139,7 @@ async def serve(state: Path, profile: Path, command: str, socket=None, run_id=No
                     share.close()
                 return result({"message": "Owner returned control. Verify the requested step before continuing."})
             if name in TOOLS:
-                return await app_call(name, args, TOOLS, state, registry, browser)
+                return await app_call(name, args, TOOLS, state, registry, browser, runtime=runtime)
             if name in upstream:
                 reply = await browser.call_tool(name, args)
                 return share.filter_reply(name, reply) if share else reply
@@ -159,6 +161,7 @@ async def serve(state: Path, profile: Path, command: str, socket=None, run_id=No
                 share.close()
             browser.finished.set()
             browser.requested.set()
+            await runtime.aclose()
 
 
 if __name__ == "__main__":

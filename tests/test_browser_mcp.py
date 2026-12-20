@@ -59,7 +59,9 @@ async def test_saved_script_reuses_current_document_in_new_tabbraid_session(tmp_
                     names = {tool.name for tool in (await client.list_tools()).tools}
                     assert {"page.evaluate", "scripts.save", "scripts.run"} <= names
                     assert "guides.get" in names
+                    assert {"applications." + op for op in ("list", "inspect", "validate", "save", "run")} <= names
                     for topic, phrase in {
+                        "applications": "applications.validate",
                         "profile": "numbered list", "browser": "scripts.save",
                         "library": "MAINTENANCE.md", "database": "database.schema",
                     }.items():

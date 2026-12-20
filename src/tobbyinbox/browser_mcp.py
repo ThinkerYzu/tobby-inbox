@@ -1,6 +1,7 @@
 """Expose TabBraid and application tools through one MCP session."""
 
 import argparse
+from contextlib import aclosing
 import asyncio
 from dataclasses import asdict
 import json
@@ -17,6 +18,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
 from tobbyinbox import scheduling as jobs
+from tobbyinbox.application_runtime import ApplicationRuntime
 from tobbyinbox.browser_share import BrowserShare, share_tools
 from tobbyinbox.personal_data import state_lease
 from tobbyinbox.library import Library, LibraryNotFound
@@ -41,6 +43,45 @@ def tool(name: str, description: str, properties: dict, required: tuple[str, ...
 STRING = {"type": "string", "minLength": 1}
 POSITIVE_INTEGER = {"type": "integer", "minimum": 1}
 OBJECT = {"type": "object"}
+
+RESOURCE_LIST = {"type": "array", "items": STRING, "uniqueItems": True}
+PERMISSIONS = {
+    "type": "object", "additionalProperties": False,
+    "properties": {
+        "db.query": {"type": "boolean"}, "db.batch": {"type": "boolean"},
+        "library.read": RESOURCE_LIST, "library.write": RESOURCE_LIST,
+        "browser.run": RESOURCE_LIST, "browser.send": RESOURCE_LIST,
+    },
+}
+DEPENDENCY = {
+    "type": "object", "required": ["name", "revision", "origin"],
+    "properties": {"name": STRING, "revision": POSITIVE_INTEGER,
+                   "origin": {"type": "string", "pattern": "^https://"}, "output_schema": OBJECT},
+    "additionalProperties": False,
+}
+APPLICATION_FIELDS = {
+    "source": {**STRING, "maxLength": 131072}, "sdk_version": {"type": "integer", "const": 1},
+    "permissions": PERMISSIONS, "dependencies": {"type": "object", "additionalProperties": DEPENDENCY},
+    "input_schema": OBJECT, "output_schema": OBJECT,
+}
+APPLICATION_INPUT = {"arguments": OBJECT, "grants": PERMISSIONS}
+APPLICATION_PIN = {"name": STRING, "revision": POSITIVE_INTEGER}
+APPLICATION_SCRIPT_TOOLS = {
+    item.name: item for item in (
+        tool("applications.list", "List latest application revisions.", {}, ()),
+        tool("applications.inspect", "Inspect application source and declarations by revision.",
+             APPLICATION_PIN, ("name",)),
+        tool("applications.validate", "Test inline source read-only with fixture arguments.",
+             {**APPLICATION_INPUT, "application": {"type": "object", "properties": APPLICATION_FIELDS,
+              "required": list(APPLICATION_FIELDS), "additionalProperties": False}},
+             ("application", "arguments", "grants")),
+        tool("applications.save", "Append an immutable application revision.",
+             {**APPLICATION_FIELDS, "name": STRING, "description": STRING},
+             (*APPLICATION_FIELDS, "name", "description")),
+        tool("applications.run", "Run a pinned application with explicitly authorized grants.",
+             {**APPLICATION_PIN, **APPLICATION_INPUT}, ("name", "revision", "arguments", "grants")),
+    )
+}
 
 SCRIPT_TOOLS = {
     item.name: item
@@ -179,7 +220,7 @@ GUIDE_TOOL = tool(
     {"topic": {"enum": list(CHAT_GUIDES)}}, ("topic",),
 )
 APPLICATION_TOOLS = {
-    **SCRIPT_TOOLS, **TASK_TOOLS, **TODO_TOOLS, **LIBRARY_TOOLS, **DATABASE_TOOLS,
+    **APPLICATION_SCRIPT_TOOLS, **SCRIPT_TOOLS, **TASK_TOOLS, **TODO_TOOLS, **LIBRARY_TOOLS, **DATABASE_TOOLS,
     GUIDE_TOOL.name: GUIDE_TOOL,
 }
 
@@ -394,11 +435,18 @@ def result(data: dict, *, error: bool = False) -> types.CallToolResult:
     )
 
 
-async def app_call(name, args, tools, state, registry, browser, *, share=None, profile_name=None):
+async def app_call(name, args, tools, state, registry, browser, *, share=None, profile_name=None, runtime=None):
     """Dispatch an advertised application tool after validating its arguments."""
     invalid = next(Draft202012Validator(tools[name].input_schema).iter_errors(args), None)
     if invalid is not None:
         return result({"error": "Invalid tool arguments."}, error=True)
+    if name in APPLICATION_SCRIPT_TOOLS:
+        from .application_tools import application_call
+        try:
+            data = await application_call(name, args, state, registry, runtime)
+            return result(data, error="error" in data or data.get("status", "success") != "success")
+        except Exception:
+            return result({"error": "Application request failed."}, error=True)
     try:
         if name == GUIDE_TOOL.name:
             return result({"instructions": CHAT_GUIDES[args["topic"]]})
@@ -433,7 +481,7 @@ async def serve(
     tools = {**APPLICATION_TOOLS, SHARE_TOOL.name: SHARE_TOOL} if share else APPLICATION_TOOLS
     registry = ScriptRegistry(database)
     child = StdioServerParameters(command=command, args=["--mcp-stdio", "--profile", str(profile)])
-    async with stdio_client(child) as (child_read, child_write):
+    async with aclosing(ApplicationRuntime((command,))) as runtime, stdio_client(child) as (child_read, child_write):
         async with ClientSession(child_read, child_write) as browser:
             await browser.initialize()
 
@@ -478,7 +526,7 @@ async def serve(
                 if name in DATABASE_TOOLS:
                     return await database_result(name, args, database.parent)
                 return await app_call(name, args, tools, database.parent, registry, browser,
-                                      share=share, profile_name=profile.name)
+                                      share=share, profile_name=profile.name, runtime=runtime)
 
             async def list_resources(_context, params):
                 cursor = types.PaginatedRequestParams(cursor=params.cursor) if params else None

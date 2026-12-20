@@ -1,0 +1,65 @@
+"""Agent-facing application operations. Only explicit inspection returns source."""
+import asyncio
+from time import monotonic
+from uuid import uuid4
+
+from jsonschema import Draft202012Validator
+from referencing import Registry
+
+from .application_runtime import LIMITS, RuntimeFailure, _encode
+from .application_services import SDK, ApplicationServices
+
+
+def matches(schema, value):
+    return Draft202012Validator(schema, registry=Registry()).is_valid(value)
+
+
+async def application_call(name, args, state, registry, runtime):
+    if name == "applications.list":
+        return {"applications": registry.list_applications()}
+    if name == "applications.inspect":
+        return registry.get_application(**args)
+    if name == "applications.save":
+        return registry.save_application(**args)
+
+    inline = name == "applications.validate"
+    if inline:
+        app = args["application"]
+        for field in ("input_schema", "output_schema"):
+            Draft202012Validator.check_schema(app[field])
+    else:
+        app = registry.get_application(args["name"], args["revision"])
+    if not matches(app["input_schema"], args["arguments"]):
+        return {"error": "Invalid application input."}
+
+    binding = ApplicationServices(state, registry, app, args["grants"], read_only=inline)
+    started = monotonic()
+    run_id = uuid4().hex
+    status = "failed"
+    reply = {}
+    try:
+        summary = await runtime.run(SDK, app["source"], args["arguments"],
+                                    services=binding.services, requested=binding.requested)
+        if len(_encode(summary, LIMITS["maxDepth"])) > LIMITS["summaryBytes"]:
+            status = "limit_exceeded"
+        elif not matches(app["output_schema"], summary):
+            status = "invalid_output"
+        else:
+            status = "success"
+            reply["summary"] = summary
+    except RuntimeFailure as failure:
+        status = "outcome_unknown" if failure.unknown_writes else failure.reason
+    except asyncio.CancelledError as failure:
+        status = "outcome_unknown" if getattr(failure, "unknown_writes", ()) else "cancelled"
+        raise
+    except Exception:
+        # Schema resolution and serialization errors can contain private data.
+        status = "invalid_output"
+    finally:
+        metadata = dict(duration_ms=int((monotonic() - started) * 1000), status=status,
+                        operation_counts=dict(binding.operations),
+                        acknowledged_writes=dict(binding.writes))
+        if not inline:
+            registry.record_application_run(run_id, app["name"], app["revision"], **metadata)
+            reply.update(run_id=run_id, revision=app["revision"])
+    return {**reply, **metadata}

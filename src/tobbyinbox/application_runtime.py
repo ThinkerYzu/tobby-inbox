@@ -33,6 +33,7 @@ class Service:
 
     invoke: Callable[[dict], Awaitable[object]]
     destination: str | None = None  # Required for writes
+    is_write: Callable[[dict], bool] | None = None
 
 
 def _check(value, depth):
@@ -429,10 +430,13 @@ class _Run:
                 async with lock:
                     if not self.active:
                         return
-                    if dest is not None:
+                    writing = dest is not None and (
+                        service.is_write is None or service.is_write(params)
+                    )
+                    if writing:
                         self.started.add(key)
                     result = await service.invoke(params)
-                    if dest is not None:
+                    if writing:
                         self.started.remove(key)
                         self.acknowledged.append(key)
             except PermissionError:

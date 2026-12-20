@@ -198,7 +198,7 @@
     if (event.defaultPrevented || form.method !== "post" || action.origin !== location.origin ||
         !/^\/browser\/(?:start|finish|shared\/[^/]+\/(?:done|reopen))$/.test(action.pathname)) return;
     event.preventDefault();
-    navigate(action, { method: "POST", body: new URLSearchParams(new FormData(form)) });
+    navigate(action, { method: "POST", body: new URLSearchParams(new FormData(form, event.submitter)) });
   });
 
   window.addEventListener("popstate", () => {

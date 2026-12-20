@@ -266,3 +266,116 @@ async def test_close_browser_returns_to_chat_before_cleanup(origins, upstream, m
         assert handed_off.is_set() and not viewer.reserved
         assert 'id="browser-reminder" hidden' in (await client.get("/")).text
         assert (await client.get("/browser/status")).json() == {"can_close": False}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("action", ["done", "skip", "cancel"])
+async def test_scheduled_sign_in(origins, upstream, tmp_path, monkeypatch, action):
+    import sys
+    from ai_crontab import core
+    from tobbyinbox import scheduling as jobs
+
+    monkeypatch.setattr(viewer, "_session", None)
+    monkeypatch.setenv("TOBBYINBOX_STATE_DIR", str(tmp_path))
+    worker = tmp_path / "worker"
+    worker.write_text(f"""#!{sys.executable}
+import asyncio, os, sys
+from pathlib import Path
+from tobbyinbox.browser_share import BrowserShare
+
+async def login():
+    sys.stdin.readline()
+    share = BrowserShare(Path(os.environ["TOBBY_LOGIN_SOCKET"]))
+    share.runtime_id = "runtime"
+    share.viewer_url = "{upstream[1]}/?token=upstream"
+    await share.start("runtime", "Sign in", login_run=os.environ["TOBBY_LOGIN_RUN"])
+    while not (await share._command("status"))["done"]:
+        await asyncio.sleep(0.1)
+    Path({str(tmp_path / 'continued')!r}).touch()
+    share.close()
+
+asyncio.run(login())
+""")
+    worker.chmod(0o700)
+    cfg = jobs.scheduler_config()
+    (cfg.root / "config.toml").write_text(
+        f'claude_bin = "{worker}"\ntime_limit_sec = 3\nmax_concurrent_runs = 2\n')
+    cfg = jobs.scheduler_config()
+    task = jobs.create_task(cfg, "Login", "* * * * *", "Check mail.")
+    other = jobs.create_task(cfg, "Later", "* * * * *", "Other work.")
+    async with viewer.accept_shares(), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=APP_ORIGIN,
+        auth=("tobbyinbox", "test-token"),
+    ) as client:
+        run_id = await asyncio.to_thread(jobs.run_now, cfg, task.id)
+        with core.open_store(cfg) as store:
+            for _ in range(100):
+                if viewer.shared:
+                    break
+                await asyncio.sleep(0.1)
+            share = viewer.shared
+            assert share, store.get_run(run_id)
+            assert share.timeout is None
+            assert "Waiting for sign-in" in (await client.get("/schedule")).text
+            note = await client.get(f"/schedule/notifications/{share.note_id}")
+            assert share.url in note.text
+            page = await client.get(share.url)
+            assert "Skip this run" in page.text and "Cancel schedule" in page.text
+            assert "token=upstream" not in page.text
+            with pytest.raises(ValueError, match="pending browser"):
+                await asyncio.to_thread(jobs.run_now, cfg, other.id)
+            if action == "done":
+                await asyncio.sleep(3.2)
+                assert viewer.shared is share
+            response = await client.post(
+                share.url + "/done", headers={"Origin": APP_ORIGIN},
+                data={"lease": share.session.relay_token, "action": action},
+            )
+            assert response.status_code == 303
+            for _ in range(100):
+                if not store.active_runs():
+                    break
+                await asyncio.sleep(0.1)
+            assert not store.active_runs()
+            assert (tmp_path / "continued").exists() == (action == "done")
+            assert store.get_task(task.id).enabled == (action != "cancel")
+            assert not share.login.exists()
+
+
+@pytest.mark.anyio
+async def test_scheduled_login_keeps_tabbraid_runtime(origins, upstream, tmp_path, monkeypatch):
+    import shutil
+    import sys
+    from ai_crontab import config, core
+    from mcp import Client, StdioServerParameters
+    from tobbyinbox import scheduling as jobs
+
+    if not shutil.which("tabbraid"):
+        pytest.skip("Install the browser extra.")
+    monkeypatch.setenv("TOBBYINBOX_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(viewer, "_session", None)
+    cfg = jobs.scheduler_config()
+    task = jobs.create_task(cfg, "Fixture", "* * * * *", "Check mail.")
+    with core.open_store(cfg) as store:
+        run_id = store.claim_run(task.id, config.utcnow())
+    async with viewer.accept_shares():
+        server = StdioServerParameters(command=sys.executable, args=[
+            "-m", "tobbyinbox.scheduled_mcp", str(tmp_path), str(tmp_path / "main"),
+            "tabbraid", str(viewer.share_socket), run_id,
+        ])
+        async with Client(server, mode="2026-07-28", read_timeout_seconds=20) as client:
+            opened = await client.call_tool("runtime.open", {"url": upstream[1], "operation_id": "open"})
+            assert not opened.is_error and "viewer_url" not in opened.structured_content
+            pending = asyncio.create_task(client.call_tool("browser.login", {}))
+            for _ in range(50):
+                if viewer.shared or pending.done():
+                    break
+                await asyncio.sleep(0.1)
+            assert viewer.shared and not pending.done()
+            share = viewer.shared
+            share.login_done = True
+            share.login.unlink()
+            viewer.finish_share(share)
+            assert not (await pending).is_error
+            listing = await client.call_tool("runtime.list", {})
+            assert opened.structured_content["runtime_id"] in str(listing.structured_content)

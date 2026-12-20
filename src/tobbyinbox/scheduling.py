@@ -96,7 +96,7 @@ def scheduler_config(state: Path | None = None, *, max_concurrent_runs: int | No
 
 def tick_once(root: Path) -> None:
     subprocess.run(
-        [sys.executable, "-m", "ai_crontab", "--root", str(root), "tick"],
+        [sys.executable, "-m", "tobbyinbox.login_scheduler", "--root", str(root), "tick"],
         stdout=subprocess.DEVNULL, check=True, timeout=30,
     )
 
@@ -202,7 +202,7 @@ def run_now(cfg: config.Config, task_id: str) -> str:
     # The CLI starts the supervisor in a separate session and can exit right away.
     # Keep the detached subprocess outside the long-running web process.
     call = subprocess.run(
-        [sys.executable, "-m", "ai_crontab", "--root", str(cfg.root), "run-now", task_id],
+        [sys.executable, "-m", "tobbyinbox.login_scheduler", "--root", str(cfg.root), "run-now", task_id],
         capture_output=True, text=True, timeout=15,
     )
     if call.returncode:

@@ -63,7 +63,7 @@ class BrowserShare:
                 except ValueError:
                     self.close()
 
-    async def start(self, runtime_id: str, instructions: str) -> str:
+    async def start(self, runtime_id: str, instructions: str, *, login_run: str | None = None) -> str:
         if runtime_id != self.runtime_id or not self.viewer_url:
             raise ValueError("Open the page with runtime.open before sharing it.")
         if self.registered:
@@ -74,6 +74,7 @@ class BrowserShare:
             async with asyncio.timeout(7):
                 reader, writer = await asyncio.open_unix_connection(self.socket)
             reply = await self._request(reader, writer, {
+                **({"login_run": login_run} if login_run else {}),
                 "viewer_url": self.viewer_url, "instructions": instructions,
             })
             url = reply["url"]

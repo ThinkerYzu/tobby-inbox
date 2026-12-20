@@ -9,7 +9,7 @@
     {% for task in tasks %}
       <article>
         <h2><a href="/schedule/tasks/{{ task.id }}">{{ task.name }}</a></h2>
-        <p>{{ task.schedule }} · {% if task.id in running %}Running{% elif not task.enabled %}Paused{% elif task.next_run %}Next {{ task.next_run }}{% else %}No upcoming run{% endif %}</p>
+        <p>{{ task.schedule }} · {% if waiting and waiting.task_id == task.id %}<a href="{{ waiting.url }}">Waiting for sign-in</a>{% elif task.id in running %}Running{% elif not task.enabled %}Paused{% elif task.next_run %}Next {{ task.next_run }}{% else %}No upcoming run{% endif %}</p>
         <form class="controls" method="post" action="/schedule/tasks/{{ task.id }}/control">
           <button name="action" value="run">Run now</button>
           {% if task.enabled %}<button name="action" value="pause">Pause</button>
@@ -64,6 +64,7 @@
   {% elif section == "notification" %}
     <h1>{{ note.title }}</h1>
     <pre class="output">{{ note.body }}</pre>
+    {% if login %}<a href="{{ login }}">Sign in</a>{% endif %}
     {% if note.run_id %}<form method="post" action="/schedule/results/{{ note.run_id }}/open"><button>Open result</button></form>{% endif %}
   {% endif %}
 {% endblock %}

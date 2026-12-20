@@ -154,7 +154,7 @@ async def protected_chat(scope: Scope, receive: Receive, send: Send) -> None:
 
 web_app.mount("/chat", protected_chat)
 web_app.mount("/static", StaticFiles(directory=UI_ROOT / "static"), name="static")
-web_app.include_router(schedule_router(require_owner))
+web_app.include_router(schedule_router(require_owner, viewer))
 web_app.include_router(todos_router(require_owner))
 web_app.include_router(library_router(require_owner))
 
@@ -296,12 +296,26 @@ async def reopen_shared(request: Request, share_id: str):
 
 
 @web_app.post("/browser/shared/{share_id}/done", dependencies=[Depends(require_owner)])
-async def finish_shared(request: Request, share_id: str, lease: Annotated[str, Form()]) -> RedirectResponse:
+async def finish_shared(request: Request, share_id: str, lease: Annotated[str, Form()],
+                        action: Annotated[str, Form()] = "done") -> RedirectResponse:
     browser_origins(request, require_origin=True)
     share = viewer.shares.get(share_id)
     if share is None:
         raise HTTPException(status_code=410, detail="This shared browser link has expired.")
     if share.session and secrets.compare_digest(lease.encode(), share.session.relay_token.encode()):
+        if share.login:
+            if action not in ("done", "skip", "cancel"):
+                raise HTTPException(400, "Invalid sign-in action")
+            if action == "cancel":
+                from tobbyinbox.scheduling import control_task, scheduler_config
+                control_task(scheduler_config(), share.task_id, "pause")
+            if action == "done":
+                share.login_done = True
+                share.login.unlink(missing_ok=True)
+            else:
+                share.login.write_text("skip")
+            viewer.finish_share(share)
+            return RedirectResponse("/schedule/notifications", status_code=303)
         viewer.finish_share(share)
     return RedirectResponse(share.url, status_code=303)
 

@@ -116,6 +116,10 @@ class SharedViewer:
     upstream: str
     upstream_token: str
     session: ViewerSession | None = None
+    login: Path | None = None
+    task_id: str | None = None
+    note_id: int | None = None
+    login_done: bool = False
     agent_busy: bool = False
     timeout: asyncio.TimerHandle | None = None
 
@@ -160,9 +164,11 @@ class ViewerManager:
             server = await asyncio.start_unix_server(self._accept_share, path=path, limit=8192)
             async with server:
                 self.share_socket = path
+                os.environ["TOBBY_LOGIN_SOCKET"] = str(path)
                 try:
                     yield
                 finally:
+                    os.environ.pop("TOBBY_LOGIN_SOCKET", None)
                     self.share_socket = None
                     if self.shared:
                         self.finish_share(self.shared)
@@ -179,7 +185,10 @@ class ViewerManager:
                 instructions = share_instructions(request)
                 upstream, token = viewer_endpoint(request["viewer_url"])
                 share = SharedViewer(secrets.token_urlsafe(24), instructions, upstream, token)
-                self.reopen_share(share)
+                if "login_run" in request:
+                    self.register_login(share, request["login_run"])
+                else:
+                    self.reopen_share(share)
                 self.shares[share.id] = share
                 reply = {"url": share.url}
             except ProfileBusy as error:
@@ -204,13 +213,37 @@ class ViewerManager:
             pass
         finally:
             if share:
+                if share.login and share.session and share.login.exists():
+                    share.login.write_text("skip")
                 self.finish_share(share)
                 self.shares.pop(share.id, None)
             self._connections.discard(writer)
             writer.close()
 
+    def register_login(self, share, run_id):
+        from ai_crontab import core
+        from tobbyinbox.scheduling import scheduler_config
+
+        if not re.fullmatch(r"r_[0-9a-f]+", run_id):
+            raise ValueError("Invalid run")
+        with core.open_store(scheduler_config()) as store:
+            run = next((run for run in store.active_runs() if run.id == run_id), None)
+            if not run:
+                raise ValueError("Inactive run")
+            task = core.resolve(store, run.task_id)
+            share.task_id = task.id
+            share.login = self.share_socket.parent / run_id
+            self.reopen_share(share)
+            share.login.touch()
+            share.note_id = core.notify(store, task.id, run_id, f"Sign in for {task.name}",
+                                        "Open the Browser tab to sign in. Later tasks are pending.")
+
     def _share_command(self, share: SharedViewer, request: dict) -> dict:
         action = request["action"]
+        if share.login:
+            if action != "status":
+                raise ValueError("Invalid sign-in request")
+            return {"done": share.login_done}
         if action == "agent_begin":
             if share.session:
                 raise ProfileBusy("The user has the shared browser until they click Done.")
@@ -229,6 +262,8 @@ class ViewerManager:
     def reopen_share(self, share: SharedViewer) -> None:
         if self.shared is share:
             return
+        if share.login and share.note_id is not None:
+            raise ProfileBusy("This sign-in request has ended.")
         if share.agent_busy:
             raise ProfileBusy("The assistant is using this page. Try again when its browser action finishes.")
         if self.reserved:
@@ -237,7 +272,8 @@ class ViewerManager:
             None, share.upstream, share.upstream_token, secrets.token_urlsafe(32),
         )
         self.shared = share
-        share.timeout = asyncio.get_running_loop().call_later(15 * 60, self.finish_share, share)
+        if not share.login:
+            share.timeout = asyncio.get_running_loop().call_later(15 * 60, self.finish_share, share)
 
     def finish_share(self, share: SharedViewer) -> None:
         if share.timeout:

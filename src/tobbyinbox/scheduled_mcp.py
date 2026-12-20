@@ -12,8 +12,9 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
 from tobbyinbox.browser_mcp import (
-    GUIDE_TOOL, LIBRARY_TOOLS, SCRIPT_TOOLS, TODO_TOOLS, app_call, result,
+    GUIDE_TOOL, LIBRARY_TOOLS, SCRIPT_TOOLS, TODO_TOOLS, app_call, result, tool,
 )
+from tobbyinbox.browser_share import BrowserShare, share_tools
 from tobbyinbox.personal_data import state_lease
 from tobbyinbox.scripts import ScriptRegistry
 
@@ -87,7 +88,7 @@ class RunBrowser:
         return await self.session.call_tool(name, args)
 
 
-async def serve(state: Path, profile: Path, command: str):
+async def serve(state: Path, profile: Path, command: str, socket=None, run_id=None):
     browser = RunBrowser(command, profile)
     registry = ScriptRegistry(state / "scripts.sqlite3")
     try:
@@ -97,16 +98,41 @@ async def serve(state: Path, profile: Path, command: str):
     if not upstream:
         browser.command = ""
 
+    share = BrowserShare(Path(socket)) if socket and upstream else None
+    lock = asyncio.Lock()
+    if share:
+        upstream = {item.name: item for item in share_tools(list(upstream.values()))}
+        upstream["browser.login"] = tool(
+            "browser.login", "Wait for the owner to sign in on the current runtime. "
+            "Never request credentials. Verify account access after Done.", {}, (),
+        )
+
     async def list_tools(_context, params):
         return types.ListToolsResult(tools=list({**upstream, **TOOLS}.values()))
 
     async def call_tool(_context, params):
+        async with lock:
+            return await dispatch(params)
+
+    async def dispatch(params):
         name, args = params.name, dict(params.arguments or {})
         try:
+            if share and name == "browser.login":
+                if not share.runtime_id:
+                    raise ValueError("Open the sign-in page first.")
+                await share.start(share.runtime_id, "Sign in, then click Done to resume the scheduled task.",
+                                  login_run=run_id)
+                try:
+                    while not (await share._command("status"))["done"]:
+                        await asyncio.sleep(0.4)
+                finally:
+                    share.close()
+                return result({"message": "Owner returned control. Verify sign-in before continuing."})
             if name in TOOLS:
                 return await app_call(name, args, TOOLS, state, registry, browser)
             if name in upstream:
-                return await browser.call_tool(name, args)
+                reply = await browser.call_tool(name, args)
+                return share.filter_reply(name, reply) if share else reply
             return result({"error": "Unknown scheduled tool."}, error=True)
         except ValueError as error:
             return result({"error": str(error)}, error=True)
@@ -121,6 +147,8 @@ async def serve(state: Path, profile: Path, command: str):
             async with stdio_server() as streams:
                 await server.run(*streams, server.create_initialization_options())
         finally:
+            if share:
+                share.close()
             browser.finished.set()
             browser.requested.set()
 
@@ -128,4 +156,4 @@ async def serve(state: Path, profile: Path, command: str):
 if __name__ == "__main__":
     state = Path(sys.argv[1])
     with state_lease(state):
-        asyncio.run(serve(state, Path(sys.argv[2]), sys.argv[3]))
+        asyncio.run(serve(state, Path(sys.argv[2]), sys.argv[3], *sys.argv[4:]))

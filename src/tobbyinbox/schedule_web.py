@@ -76,14 +76,16 @@ def task_or_404(cfg, task_id):
         raise HTTPException(404, "Task not found.") from error
 
 
-def schedule_router(require_owner) -> APIRouter:
+def schedule_router(require_owner, viewer=None) -> APIRouter:
     router = APIRouter(prefix="/schedule", dependencies=[Depends(require_owner)])
 
     @router.get("")
     def tasks(request: Request):
         cfg = jobs.scheduler_config()
         tasks, running = jobs.task_overview(cfg)
-        return render(request, cfg, "tasks", tasks=tasks, running=running)
+        share = viewer.shared if viewer else None
+        return render(request, cfg, "tasks", tasks=tasks, running=running,
+                      waiting=share if share and share.login else None)
 
     @router.get("/counts")
     def counts():
@@ -159,12 +161,14 @@ def schedule_router(require_owner) -> APIRouter:
         return render(request, cfg, "notifications", notes=jobs.notifications(cfg))
 
     @router.get("/notifications/{note_id}")
-    def notification(request: Request, note_id: int):
+    async def notification(request: Request, note_id: int):
         cfg = jobs.scheduler_config()
         note = jobs.get_notification(cfg, note_id)
         if note is None:
             raise HTTPException(404, "Notification not found.")
-        return render(request, cfg, "notification", note=note)
+        share = viewer.shared if viewer else None
+        login = share.url if share and share.note_id == note_id else None
+        return render(request, cfg, "notification", note=note, login=login)
 
     @router.post("/notifications/{note_id}/open", dependencies=[Depends(same_origin)])
     def open_notification(note_id: int):

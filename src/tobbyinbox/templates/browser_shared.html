@@ -8,6 +8,10 @@
     <form class="toolbar" method="post" action="{{ share.url }}/done">
       <input type="hidden" name="lease" value="{{ lease }}">
       <button>Done</button>
+      {% if share.login %}
+        <button name="action" value="skip">Skip this run</button>
+        <button name="action" value="cancel">Cancel schedule</button>
+      {% endif %}
     </form>
     <iframe class="browser-viewer" {% if workspace_relay %}data-viewer-url="{{ target }}"{% else %}src="{{ target }}"{% endif %} title="TabBraid browser"></iframe>
   {% elif share %}

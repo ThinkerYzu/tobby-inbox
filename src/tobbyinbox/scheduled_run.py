@@ -78,16 +78,20 @@ RUN_INSTRUCTIONS = (
     "Read personal-information/user-profile.md via library.open only when relevant. "
     "Do not start onboarding or ask for input. Never disclose credentials or cookies. "
     "Check existing to-dos before adding follow-ups. Verify writes without repeating them. "
-    "Report busy browser, missing sign-in or other blockers in the result. "
+    "For missing sign-in use browser.login on the open page if available, then verify access before continuing. Report other blockers. "
     "Use ai_crontab_notify for requested notifications."
 )
 
 
 def workspace_server(state: Path) -> dict:
     command = shutil.which(tabbraid_command(), path=config.load(state / "scheduler").run_path)
+    login = []
+    if "TOBBY_LOGIN_RUN" in os.environ:
+        login = [os.environ["TOBBY_LOGIN_SOCKET"], os.environ["TOBBY_LOGIN_RUN"]]
     return {"command": sys.executable, "args": [
         "-m", "tobbyinbox.scheduled_mcp", str(state),
         str(state / "profiles" / profile_path().name), command or "",
+        *login,
     ]}
 
 
@@ -152,6 +156,7 @@ async def opencode_result(mcp: dict, prompt: str) -> str:
             "tobbyinbox": {
                 "type": "local", "codemode": False,
                 "command": [workspace["command"], *workspace["args"]],
+                "timeout": 86_400_000,
             },
             "datasets": {
                 "type": "local", "codemode": False,
@@ -195,7 +200,7 @@ async def codex_result(mcp: dict, prompt: str) -> str:
                     "tobbyinbox": [workspace["command"], *workspace["args"]],
                     "datasets": [datasets["command"], *datasets["args"]],
                     "ai_crontab": [mcp["command"], *mcp["args"]],
-                }),
+                }) + ["-c", "mcp_servers.tobbyinbox.tool_timeout_sec=86400"],
             ), tag="scheduled run")
         except Exception as error:
             if "not ChatGPT" in str(error):
@@ -287,6 +292,7 @@ def main() -> int:
                 "tobbyinbox": workspace_server(cfg.root.parent),
             },
         })
+        os.environ["MCP_TOOL_TIMEOUT"] = "86400000"
         os.execv(claude, [
             claude, *args, "--append-system-prompt", RUN_INSTRUCTIONS, "--strict-mcp-config", "--tools", "",
             "--settings", json.dumps({

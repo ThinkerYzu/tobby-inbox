@@ -18,6 +18,31 @@ class ScriptError(ValueError):
     """A saved script or its target could not be used."""
 
 
+class BrowserPermissionError(ScriptError):
+    """Safe to return to callers without disclosing application data."""
+
+
+def validate_browser_permissions(dependencies, permissions, grants=None):
+    for label, scope in (("permissions", permissions), ("grants", grants)):
+        if scope is None:
+            continue
+        for method in ("browser.run", "browser.send"):
+            aliases = scope.get(method, [])
+            if not isinstance(aliases, list) or any(
+                not isinstance(alias, str) or alias not in dependencies or "://" in alias
+                for alias in aliases
+            ):
+                raise BrowserPermissionError(
+                    f"Invalid {label} for {method}. Use dependency aliases instead of URLs. "
+                    "Inspect dependencies and save a new revision if declarations are wrong. "
+                    "Nonempty arguments and writes require browser.send in both permissions and grants."
+                )
+            if label == "grants" and any(alias not in permissions.get(method, []) for alias in aliases):
+                raise BrowserPermissionError(
+                    f"Undeclared {method} grant. Check the pinned revision's permissions."
+                )
+
+
 def service_origin(url: str) -> str:
     parsed = urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None:
@@ -94,6 +119,7 @@ class ScriptRegistry:
             raise ScriptError("Invalid SDK version.")
         if not isinstance(permissions, dict) or not isinstance(dependencies, dict):
             raise ScriptError("Expected permission and dependency maps.")
+        validate_browser_permissions(dependencies, permissions)
         for schema in (input_schema, output_schema):
             try:
                 Draft202012Validator.check_schema(schema)

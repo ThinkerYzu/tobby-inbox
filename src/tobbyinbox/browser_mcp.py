@@ -50,7 +50,8 @@ PERMISSIONS = {
     "properties": {
         "db.query": {"type": "boolean"}, "db.batch": {"type": "boolean"},
         "library.read": RESOURCE_LIST, "library.write": RESOURCE_LIST,
-        "browser.run": RESOURCE_LIST, "browser.send": RESOURCE_LIST,
+        "browser.run": {**RESOURCE_LIST, "description": "Pinned dependency aliases, never URLs."},
+        "browser.send": {**RESOURCE_LIST, "description": "Dependency aliases for arguments or writes. Required in both permissions and grants."},
     },
 }
 DEPENDENCY = {

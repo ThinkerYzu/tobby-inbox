@@ -19,7 +19,7 @@ from tempfile import NamedTemporaryFile
 from ai_crontab import config, core, model
 
 from tobbyinbox.browser import state_path, tabbraid_command
-from tobbyinbox.scripts import ScriptRegistry, service_origin, validate_script_arguments
+from tobbyinbox.scripts import validate_browser_permissions, ScriptRegistry, service_origin, validate_script_arguments
 
 BROWSER_JOB_PREFIX = "tobbyinbox:browser:v1\n"
 APPLICATION_JOB_PREFIX = "tobbyinbox:application:v1\n"
@@ -71,6 +71,7 @@ class ApplicationJob:
             raise ValueError("Invalid application arguments.")
         if self.grants != self.required_grants:
             raise PermissionError("Scheduled grants changed.")
+        validate_browser_permissions(self.dependencies, app["permissions"], self.grants)
         for method, scope in self.grants.items():
             allowed = app["permissions"].get(method)
             if method in ("db.query", "db.batch"):

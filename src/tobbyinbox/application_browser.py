@@ -14,6 +14,13 @@ from .application_services import BrowserSession, require
 from .scripts import service_origin
 
 
+POLICY_HELP = (
+    "Check that pinned scripts match one HTTPS origin and writes have browser.send. "
+    "Verify TabBraid supports --check-browser-origins (https-origins-v1) "
+    "and can open the target in a disposable profile."
+)
+
+
 async def probe(command, policy):
     proc = await asyncio.create_subprocess_exec(
         command, "--check-browser-origins", "--browser-origins", policy,

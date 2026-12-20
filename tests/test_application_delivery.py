@@ -187,3 +187,33 @@ async def test_live_browser(tmp_path, monkeypatch, request):
     with runner._lease(tmp_path / "profiles" / job.profile / ".viewer.lock",
                        runner.fcntl.LOCK_EX, "busy"):
         pass
+
+
+@pytest.mark.asyncio
+async def test_browser_alias_diagnostics(tmp_path):
+    from types import SimpleNamespace
+    from tobbyinbox.application_tools import application_call
+
+    registry = ScriptRegistry(tmp_path / "scripts.sqlite3")
+    origin = "https://example.com"
+    registry.save("year", origin, "read", "Year", {"type": "object"}, "", "async () => 1")
+    pin = dict(name="year", revision=1, origin=origin)
+    app = dict(name="refresh", description="Refresh", dependencies={"orders": pin},
+               source="async () => 1", sdk_version=1, input_schema={}, output_schema={},
+               permissions={"browser.run": [origin]})
+    runtime = SimpleNamespace(command=["missing-af3-tabbraid"])
+
+    async def call(method, args):
+        return await application_call("applications." + method, args, tmp_path, registry, runtime)
+
+    assert "aliases" in (await call("save", app))["error"]
+    grants = {"browser.run": ["orders"], "browser.send": ["orders"]}
+    app["permissions"] = grants
+    saved = await call("save", app)
+    args = dict(**saved, arguments={}, grants={**grants, "browser.send": [origin]})
+    assert "browser.send" in (await call("run", args))["error"]
+    args["grants"] = grants
+    result = await call("run", args)
+    assert result["status"] == "browser_policy_unavailable"
+    assert "https-origins-v1" in result["action"]
+    assert result["operation_counts"] == {}

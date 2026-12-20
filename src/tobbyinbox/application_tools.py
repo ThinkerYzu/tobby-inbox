@@ -7,7 +7,8 @@ from uuid import uuid4
 from jsonschema import Draft202012Validator
 from referencing import Registry
 
-from .application_browser import restricted_browser
+from .scripts import BrowserPermissionError, validate_browser_permissions
+from .application_browser import restricted_browser, POLICY_HELP
 from .application_runtime import LIMITS, RuntimeFailure, _encode
 from .application_services import SDK, ApplicationServices
 
@@ -22,7 +23,10 @@ async def application_call(name, args, state, registry, runtime, *, browser=None
     if name == "applications.inspect":
         return registry.get_application(**args)
     if name == "applications.save":
-        return registry.save_application(**args)
+        try:
+            return registry.save_application(**args)
+        except BrowserPermissionError as error:
+            return {"error": str(error)}
 
     inline = name == "applications.validate"
     if inline:
@@ -31,6 +35,10 @@ async def application_call(name, args, state, registry, runtime, *, browser=None
             Draft202012Validator.check_schema(app[field])
     else:
         app = registry.get_application(args["name"], args["revision"])
+    try:
+        validate_browser_permissions(app["dependencies"], app["permissions"], args["grants"])
+    except BrowserPermissionError as error:
+        return {"error": str(error)}
     if not matches(app["input_schema"], args["arguments"]):
         return {"error": "Invalid application input."}
 
@@ -51,6 +59,7 @@ async def execute(state, registry, app, args, runtime, browser, inline, unavaila
     reply = {}
     try:
         if unavailable:
+            reply["action"] = POLICY_HELP
             raise RuntimeFailure("browser_policy_unavailable")
         summary = await runtime.run(SDK, app["source"], args["arguments"],
                                     services=binding.services, requested=binding.requested)

@@ -23,9 +23,10 @@ from tobbyinbox.browser import (
 
 from tobbyinbox.scheduling import APPLICATION_JOB_PREFIX, ApplicationJob, BrowserJob, control_task
 from tobbyinbox.application_runtime import ApplicationRuntime, RuntimeFailure
+from tobbyinbox.application_browser import POLICY_HELP
 from tobbyinbox.application_tools import application_call, restricted_browser
 from tobbyinbox.personal_data import _lease
-from tobbyinbox.scripts import ScriptRegistry, run_script
+from tobbyinbox.scripts import BrowserPermissionError, ScriptRegistry, run_script
 
 
 async def browser_result(state: Path, job: BrowserJob, run_id: str) -> str:
@@ -271,6 +272,7 @@ AGENT_RESULTS = {"opencode": (opencode_result, "OpenCode"), "codex": (codex_resu
 async def application_result(state, job):
     registry = ScriptRegistry(state / "scripts.sqlite3")
     status = "invalid_schedule"
+    action = None
     async with AsyncExitStack() as stack:
         try:
             job.validate(registry)
@@ -287,6 +289,8 @@ async def application_result(state, job):
                     job.grants, False))
                 if not browser or not browser.authorize:
                     raise RuntimeFailure("browser_policy_unavailable")
+        except BrowserPermissionError as error:
+            action = str(error)
         except PermissionError:
             status = "denied"
         except RuntimeFailure as error:
@@ -301,6 +305,10 @@ async def application_result(state, job):
     result = dict(run_id=uuid4().hex, revision=job.revision, status=status,
                   duration_ms=0, operation_counts={}, acknowledged_writes={})
     registry.record_application_run(name=job.name, **result)
+    if status == "browser_policy_unavailable":
+        action = POLICY_HELP
+    if action:
+        result["action"] = action
     return result
 
 

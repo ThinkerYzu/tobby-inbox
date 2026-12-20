@@ -299,3 +299,45 @@ def get_notification(
         if note and mark_seen and note.is_unread:
             store.mark_read(note_id, config.utcnow())
     return note
+
+
+def delete_result(cfg: config.Config, run_id: str) -> None:
+    # ai-crontab 0.2.0 has no single-run removal API.
+    with core.open_store(cfg) as store, store.conn as db:
+        db.execute("BEGIN IMMEDIATE")
+        run = store.get_run(run_id)
+        if run is None:
+            raise ValueError("Result not found.")
+        if run.state == model.ACTIVE:
+            raise ValueError("Cannot delete an active run.")
+        db.execute("UPDATE notifications SET run_id = NULL WHERE run_id = ?", (run.id,))
+        if db.execute("DELETE FROM runs WHERE id = ?", (run.id,)).rowcount != 1:
+            raise ValueError("Result not deleted.")
+
+    failures = []
+    try:
+        cfg.transcript_path(run.task_id, run.id).unlink(missing_ok=True)
+    except OSError:
+        failures.append("transcript")
+    try:
+        with closing(_result_state(cfg)) as db, db:
+            db.execute("DELETE FROM seen WHERE id = ?", (run.id,))
+    except (sqlite3.Error, OSError):
+        failures.append("read marker")
+    if failures:
+        raise ValueError(f"Result {run.id} deleted, but cleanup failed for {', '.join(failures)}.")
+
+
+def delete_notification(cfg: config.Config, notification_id: int) -> None:
+    if type(notification_id) is not int or not 0 < notification_id < 2**63:
+        raise ValueError("Invalid notification ID.")
+    with core.open_store(cfg) as store, store.conn as db:
+        db.execute("BEGIN IMMEDIATE")
+        note = store.get_notification(notification_id)
+        if note is None:
+            raise ValueError("Notification not found.")
+        run = store.get_run(note.run_id) if note.run_id else None
+        if run and run.state == model.ACTIVE:
+            raise ValueError("Cannot delete a notification linked to an active run.")
+        if not store.delete_notification(note.id):
+            raise ValueError("Notification not deleted.")

@@ -536,3 +536,48 @@ def test_tick_respects_saved_limit(tmp_path, limit):
         launched = tick(config.load(cfg.root), store, now=now, spawn=lambda *_: None)
         assert len(launched) == (limit or 1)
         assert len(list(store.due_tasks(now))) == 4 - len(launched)
+
+
+@pytest.mark.anyio
+async def test_agent_delete_by_id(tmp_path):
+    from tobbyinbox.browser_mcp import TASK_TOOLS, app_call
+    from tobbyinbox.scheduled_mcp import TOOLS
+
+    assert TOOLS.keys() & TASK_TOOLS.keys() == {"results.delete", "notifications.delete"}
+
+    async def call(tools, name, **args):
+        return await app_call(name, args, tools, tmp_path, None, None)
+
+    cfg = jobs.scheduler_config(tmp_path)
+    task = jobs.create_task(cfg, "Check", "0 9 * * *", "Check notes.")
+    now = config.utcnow()
+    with core.open_store(cfg) as store:
+        run_id = store.claim_run(task.id, now)
+        note = core.notify(store, task.id, run_id, "Help", "Sign in.")
+        sibling = core.notify(store, task.id, run_id, "Update", "Details")
+    for name, args in [
+        ("results.delete", {"run_id": run_id}),
+        ("notifications.delete", {"notification_id": note}),
+        ("notifications.delete", {"notification_id": True}),
+        ("results.delete", {"run_id": ""}),
+    ]:
+        assert (await call(TOOLS, name, **args)).is_error
+    with core.open_store(cfg) as store:
+        store.finish_run(run_id, "failed", now, error="Timeout")
+    transcript = cfg.transcript_path(task.id, run_id)
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    transcript.write_text("{}\n")
+    jobs.get_run(cfg, run_id, mark_seen=True)
+    reply = await call(TASK_TOOLS, "notifications.delete", notification_id=note)
+    assert reply.structured_content == {"deleted": True, "id": note}
+    assert jobs.get_notification(cfg, note) is None
+    assert jobs.result_seen(cfg, run_id)
+    reply = await call(TOOLS, "results.delete", run_id=run_id)
+    assert reply.structured_content == {"deleted": True, "id": run_id}
+    assert jobs.get_run(cfg, run_id) is None
+    assert not transcript.exists() and not jobs.result_seen(cfg, run_id)
+    retained = jobs.get_notification(cfg, sibling)
+    assert retained.run_id is None and retained.is_unread and retained.body == "Details"
+    assert jobs.get_task(cfg, task.id).schedule == task.schedule
+    assert (await call(TOOLS, "notifications.delete", notification_id=note)).is_error
+    assert (await call(TASK_TOOLS, "results.delete", run_id=run_id)).is_error

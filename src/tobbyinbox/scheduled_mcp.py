@@ -12,13 +12,14 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
 from tobbyinbox.browser_mcp import (
-    GUIDE_TOOL, LIBRARY_TOOLS, SCRIPT_TOOLS, SHARE_TOOL, TODO_TOOLS, app_call, result,
+    GUIDE_TOOL, LIBRARY_TOOLS, SCRIPT_TOOLS, SHARE_TOOL, TASK_TOOLS, TODO_TOOLS, app_call, result,
 )
 from tobbyinbox.browser_share import BrowserShare, share_tools
 from tobbyinbox.personal_data import state_lease
 from tobbyinbox.scripts import ScriptRegistry
 
 TOOLS = {**LIBRARY_TOOLS, **SCRIPT_TOOLS, **TODO_TOOLS, GUIDE_TOOL.name: GUIDE_TOOL}
+TOOLS.update({name: TASK_TOOLS[name] for name in ("results.delete", "notifications.delete")})
 
 
 @asynccontextmanager

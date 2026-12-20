@@ -4,6 +4,7 @@ import argparse
 import asyncio
 from dataclasses import asdict
 import json
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -93,11 +94,15 @@ TASK_TOOLS = {
              INBOX_FILTERS, ()),
         tool("results.get", "Read a run's status, output or error without marking it read.",
              {"run_id": STRING}, ("run_id",)),
+        tool("results.delete", "Permanently delete one finished result by exact user-authorized ID.",
+             {"run_id": STRING}, ("run_id",)),
         tool("results.mark_read", "Mark one finished result read only on explicit user request.",
              {"run_id": STRING}, ("run_id",)),
         tool("notifications.list", "List notifications without marking read. Default 20.",
              INBOX_FILTERS, ()),
         tool("notifications.get", "Read notification text without marking it read.",
+             {"notification_id": POSITIVE_INTEGER}, ("notification_id",)),
+        tool("notifications.delete", "Delete one user-authorized notification unless its run is active.",
              {"notification_id": POSITIVE_INTEGER}, ("notification_id",)),
         tool("notifications.mark_read", "Mark one notification read only on explicit user request.",
              {"notification_id": POSITIVE_INTEGER}, ("notification_id",)),
@@ -316,6 +321,12 @@ def notification_data(note):
 
 def scheduled_tool(name: str, args: dict, state: Path, profile: str) -> dict:
     cfg = jobs.scheduler_config(state)
+    if name == "results.delete":
+        jobs.delete_result(cfg, args["run_id"])
+        return {"deleted": True, "id": args["run_id"]}
+    if name == "notifications.delete":
+        jobs.delete_notification(cfg, args["notification_id"])
+        return {"deleted": True, "id": args["notification_id"]}
     if name == "results.list":
         runs, seen, _ = jobs.inbox_state(cfg)
         return inbox_page("results", (
@@ -409,6 +420,8 @@ async def app_call(name, args, tools, state, registry, browser, *, share=None, p
             raise ValueError("Unknown application tool.")
         script = registry.get(args.pop("name"), args.pop("revision", None))
         return await run_script(browser, script, **args)
+    except sqlite3.Error as error:
+        return result({"error": f"{name} database error: {error}"}, error=True)
     except (ValueError, TodoNotFound, LibraryNotFound, core.TaskNotFound) as error:
         return result({"error": str(error)}, error=True)
 

@@ -317,6 +317,7 @@ async def finish_shared(request: Request, share_id: str, lease: Annotated[str, F
             viewer.finish_share(share)
             return RedirectResponse("/schedule/notifications", status_code=303)
         viewer.finish_share(share)
+        return RedirectResponse("/", status_code=303)
     return RedirectResponse(share.url, status_code=303)
 
 

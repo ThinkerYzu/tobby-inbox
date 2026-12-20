@@ -192,7 +192,8 @@ async def test_done_releases_viewer_and_link_reopens_live_runtime(origins, upstr
 
                 assert "click Done" in (await command("agent_begin"))["error"]
                 done = await client.post(link + "/done", data={"lease": lease}, headers={"Origin": APP_ORIGIN})
-                assert done.status_code == 303 and done.headers["Location"] == link
+                assert done.status_code == 303 and done.headers["Location"] == "/"
+                assert '<a href="/" aria-current="page">Chat' in (await client.get("/")).text
                 assert (await client.get(f"{VIEWER_ORIGIN}/?token={lease}")).status_code == 404
                 assert "Reopen browser" in (await client.get(link)).text
                 assert "Reopen shared browser" in (await client.get("/browser")).text
@@ -207,8 +208,12 @@ async def test_done_releases_viewer_and_link_reopens_live_runtime(origins, upstr
                 assert (await client.get(f"{VIEWER_ORIGIN}/?token={lease}")).status_code == 403
                 assert (await client.get(f"{VIEWER_ORIGIN}/?token={viewer.shared.session.relay_token}")).status_code == 200
 
-                assert (await client.post(link + "/done", data={"lease": lease}, headers={"Origin": APP_ORIGIN})).status_code == 303
-                assert viewer.shared is not None
+                stale = await client.post(link + "/done", data={"lease": lease}, headers={"Origin": APP_ORIGIN})
+                assert stale.status_code == 303 and stale.headers["Location"] == link
+                reopened = await client.post(
+                    link + "/done", data={"lease": viewer.shared.session.relay_token}, headers={"Origin": APP_ORIGIN},
+                )
+                assert reopened.status_code == 303 and reopened.headers["Location"] == "/"
                 writer.close()
                 await writer.wait_closed()
                 assert await asyncio.wait_for(reader.read(), 2) == b""

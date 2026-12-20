@@ -8,7 +8,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry
 
 from .scripts import BrowserPermissionError, validate_browser_permissions
-from .application_browser import restricted_browser, POLICY_HELP
+from .application_browser import restricted_browser, POLICY_HELP, actions_for, bind
 from .application_runtime import LIMITS, RuntimeFailure, _encode
 from .application_services import SDK, ApplicationServices
 
@@ -17,7 +17,7 @@ def matches(schema, value):
     return Draft202012Validator(schema, registry=Registry()).is_valid(value)
 
 
-async def application_call(name, args, state, registry, runtime, *, browser=None):
+async def application_call(name, args, state, registry, runtime, *, browser=None, chat=None):
     if name == "applications.list":
         return {"applications": registry.list_applications()}
     if name == "applications.inspect":
@@ -43,11 +43,35 @@ async def application_call(name, args, state, registry, runtime, *, browser=None
         return {"error": "Invalid application input."}
 
     async with AsyncExitStack() as stack:
-        unavailable = False
-        if browser is None and args["grants"].get("browser.run"):
+        stage = ["browser_policy_unavailable"]
+        unavailable = None
+        grants = args["grants"]
+        protected = set(app["permissions"].get("browser.authenticated", []))
+        requested = protected.intersection(grants.get("browser.run", []))
+        if requested.difference(grants.get("browser.authenticated", [])):
+            unavailable = "denied"
+        elif grants.get("browser.authenticated"):
+            browser = None
+            unavailable = "browser_policy_unavailable"
+            if chat and not inline:
+                client, rid, origin = chat
+                try:
+                    actions, target = actions_for(registry, app, grants, False)
+                    if (target == origin and set(actions) == set(grants["browser.authenticated"])
+                            and all(a[3] == "read" for a in actions.values())):
+                        unavailable = "browser_page_unavailable"
+                        if rid:
+                            async with asyncio.timeout(20):
+                                browser = await bind(client, rid, actions, origin)
+                            unavailable = None
+                except TimeoutError:
+                    unavailable = "browser_setup_timeout"
+                except Exception:
+                    pass
+        elif browser is None and args["grants"].get("browser.run"):
             browser = await stack.enter_async_context(restricted_browser(
-                runtime.command[0], registry, app, args["grants"], inline))
-            unavailable = browser is None
+                runtime.command[0], registry, app, args["grants"], inline, stage=stage))
+            unavailable = stage[0] if browser is None else None
         return await execute(state, registry, app, args, runtime, browser, inline, unavailable)
 
 
@@ -59,10 +83,13 @@ async def execute(state, registry, app, args, runtime, browser, inline, unavaila
     reply = {}
     try:
         if unavailable:
-            reply["action"] = POLICY_HELP
-            raise RuntimeFailure("browser_policy_unavailable")
+            reply["action"] = ("Check TOBBYINBOX_CHAT_ORIGIN, viewer and open matching page."
+                               if args["grants"].get("browser.authenticated") else POLICY_HELP)
+            raise RuntimeFailure(unavailable)
         summary = await runtime.run(SDK, app["source"], args["arguments"],
                                     services=binding.services, requested=binding.requested)
+        if args["grants"].get("browser.authenticated") and not binding.imports:
+            raise RuntimeFailure("extraction_failed")
         if len(_encode(summary, LIMITS["maxDepth"])) > LIMITS["summaryBytes"]:
             status = "limit_exceeded"
         elif not matches(app["output_schema"], summary):
@@ -79,6 +106,12 @@ async def execute(state, registry, app, args, runtime, browser, inline, unavaila
         # Schema resolution and serialization errors can contain private data.
         status = "invalid_output"
     finally:
+        if binding.failure and status not in ("outcome_unknown", "cancelled", "timeout"):
+            status = binding.failure
+            reply.pop("summary", None)
+        if binding.imports:
+            reply["import_pages"] = dict(binding.imports)
+        reply["database_affected_rows"] = binding.affected
         metadata = dict(duration_ms=int((monotonic() - started) * 1000), status=status,
                         operation_counts=dict(binding.operations),
                         acknowledged_writes=dict(binding.writes))

@@ -97,6 +97,9 @@ def agent_config(topic: str, session: str, *, viewer_socket: Path | None = None)
         "--database", str(state / "scripts.sqlite3"),
         *sharing_args,
     ]
+    if origin := os.environ.get("TOBBYINBOX_CHAT_ORIGIN"):
+        command.extend(["--chat-origin", origin])
+        prompt += f" Chat browsing is restricted to {origin}."
     if agent == "opencode":
         (work_dir / "AGENTS.md").write_text(prompt + "\n")
         write_opencode_config(work_dir, {"tabbraid": {"type": "local", "command": command, "codemode": False}})

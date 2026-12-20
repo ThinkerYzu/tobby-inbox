@@ -35,7 +35,7 @@ async def probe(command, policy):
             await proc.wait()
 
 
-async def connect(stack, command, registry, app, grants, read_only):
+def actions_for(registry, app, grants, read_only):
     require(app["sdk_version"] == 1)
     for scope in (app["permissions"], grants):
         require(type(scope["browser.run"]) is list and type(scope.get("browser.send", [])) is list)
@@ -54,11 +54,18 @@ async def connect(stack, command, registry, app, grants, read_only):
 
     # One main document. Never widen its network access for a second target.
     origin, = {action[2] for action in actions.values()}
+    return actions, origin
+
+
+async def connect(stack, command, registry, app, grants, read_only, stage):
+    actions, origin = actions_for(registry, app, grants, read_only)
+    require(not grants.get("browser.authenticated"))
     policy = json.dumps([origin])
     executable = shutil.which(command)
     require(executable)
     command = os.path.abspath(executable)
     await probe(command, policy)
+    stage[0] = "browser_start_failed"
     root = stack.enter_context(TemporaryDirectory(prefix="tobby-app-"))
     server = StdioServerParameters(command=command, args=[
         "--mcp-stdio", "--browser-origins", policy, "--profile", root + "/profile"],
@@ -68,10 +75,16 @@ async def connect(stack, command, registry, app, grants, read_only):
     streams = await stack.enter_async_context(stdio_client(server, errlog=log))
     client = await stack.enter_async_context(ClientSession(*streams))
     await client.initialize()
+    stage[0] = "browser_open_failed"
     opened = await client.call_tool("runtime.open", dict(
         url=origin + "/", operation_id=secrets.token_hex(16)))
     require(not opened.is_error)
     rid = opened.structured_content["runtime_id"]
+    stage[0] = "browser_page_unavailable"
+    return await bind(client, rid, actions, origin)
+
+
+async def bind(client, rid, actions, origin):
     while True:
         info = await client.call_tool("page.info", {"runtime_id": rid})
         require(not info.is_error)
@@ -93,11 +106,16 @@ async def connect(stack, command, registry, app, grants, read_only):
 
 
 @asynccontextmanager
-async def restricted_browser(command, registry, app, grants, read_only):
+async def restricted_browser(command, registry, app, grants, read_only, *, stage=None):
+    if stage is None:
+        stage = ["browser_policy_unavailable"]
     async with AsyncExitStack() as stack:
         try:
             async with asyncio.timeout(20):
-                session = await connect(stack, command, registry, app, grants, read_only)
+                session = await connect(stack, command, registry, app, grants, read_only, stage)
+        except TimeoutError:
+            stage[0] = "browser_setup_timeout"
+            session = None
         except Exception:
             session = None
         yield session

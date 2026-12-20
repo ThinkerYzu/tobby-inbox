@@ -26,7 +26,7 @@ def validate_browser_permissions(dependencies, permissions, grants=None):
     for label, scope in (("permissions", permissions), ("grants", grants)):
         if scope is None:
             continue
-        for method in ("browser.run", "browser.send"):
+        for method in ("browser.run", "browser.send", "browser.authenticated"):
             aliases = scope.get(method, [])
             if not isinstance(aliases, list) or any(
                 not isinstance(alias, str) or alias not in dependencies or "://" in alias

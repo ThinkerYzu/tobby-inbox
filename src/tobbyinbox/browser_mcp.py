@@ -1,7 +1,8 @@
 """Expose TabBraid and application tools through one MCP session."""
 
 import argparse
-from contextlib import aclosing
+from contextlib import aclosing, nullcontext
+from tempfile import TemporaryDirectory
 import asyncio
 from dataclasses import asdict
 import json
@@ -50,6 +51,7 @@ PERMISSIONS = {
     "properties": {
         "db.query": {"type": "boolean"}, "db.batch": {"type": "boolean"},
         "library.read": RESOURCE_LIST, "library.write": RESOURCE_LIST,
+        "browser.authenticated": RESOURCE_LIST,
         "browser.run": {**RESOURCE_LIST, "description": "Pinned dependency aliases, never URLs."},
         "browser.send": {**RESOURCE_LIST, "description": "Dependency aliases for arguments or writes. Required in both permissions and grants."},
     },
@@ -436,7 +438,7 @@ def result(data: dict, *, error: bool = False) -> types.CallToolResult:
     )
 
 
-async def app_call(name, args, tools, state, registry, browser, *, share=None, profile_name=None, runtime=None):
+async def app_call(name, args, tools, state, registry, browser, *, share=None, profile_name=None, runtime=None, chat_origin=None):
     """Dispatch an advertised application tool after validating its arguments."""
     invalid = next(Draft202012Validator(tools[name].input_schema).iter_errors(args), None)
     if invalid is not None:
@@ -444,7 +446,8 @@ async def app_call(name, args, tools, state, registry, browser, *, share=None, p
     if name in APPLICATION_SCRIPT_TOOLS:
         from .application_tools import application_call
         try:
-            data = await application_call(name, args, state, registry, runtime)
+            chat = (browser, share.runtime_id, chat_origin) if share and chat_origin else None
+            data = await application_call(name, args, state, registry, runtime, chat=chat)
             return result(data, error="error" in data or data.get("status", "success") != "success")
         except Exception:
             return result({"error": "Application request failed."}, error=True)
@@ -476,12 +479,30 @@ async def app_call(name, args, tools, state, registry, browser, *, share=None, p
 
 
 async def serve(
-    command: str, profile: Path, database: Path, ready: Path | None, viewer_socket: Path | None = None,
+    command: str, profile: Path, database: Path, ready: Path | None, viewer_socket: Path | None = None, chat_origin=None,
 ) -> None:
     share = BrowserShare(viewer_socket) if viewer_socket else None
     tools = {**APPLICATION_TOOLS, SHARE_TOOL.name: SHARE_TOOL} if share else APPLICATION_TOOLS
     registry = ScriptRegistry(database)
-    child = StdioServerParameters(command=command, args=["--mcp-stdio", "--profile", str(profile)])
+    with TemporaryDirectory(prefix="tobby-chat-") if chat_origin else nullcontext() as root:
+        flags = ["--mcp-stdio"]
+        env = None
+        if chat_origin:
+            from .application_browser import probe, service_origin
+            if not chat_origin.startswith("https://") or service_origin(chat_origin) != chat_origin:
+                raise ValueError("Expected an exact HTTPS origin")
+            policy = json.dumps([chat_origin])
+            async with asyncio.timeout(10):
+                await probe(command, policy)
+            flags.extend(["--browser-origins", policy, "--profile", root + "/profile"])
+            env = {"XDG_CACHE_HOME": root}
+        else:
+            flags.extend(["--profile", str(profile)])
+        child = StdioServerParameters(command=command, args=flags, env=env)
+        await serve_child(child, command, profile, database, ready, share, tools, registry, chat_origin)
+
+
+async def serve_child(child, command, profile, database, ready, share, tools, registry, chat_origin):
     async with aclosing(ApplicationRuntime((command,))) as runtime, stdio_client(child) as (child_read, child_write):
         async with ClientSession(child_read, child_write) as browser:
             await browser.initialize()
@@ -502,7 +523,8 @@ async def serve(
             async def call_tool(_context, params):
                 name = params.name
                 args = dict(params.arguments or {})
-                if share and (name not in tools or name in (SHARE_TOOL.name, "scripts.run")):
+                authenticated = name == "applications.run" and isinstance(args.get("grants"), dict) and args["grants"].get("browser.authenticated")
+                if share and (authenticated or name not in tools or name in (SHARE_TOOL.name, "scripts.run")):
                     async with share.lock:
                         if name == SHARE_TOOL.name:
                             runtime_id = args.get("runtime_id")
@@ -527,7 +549,7 @@ async def serve(
                 if name in DATABASE_TOOLS:
                     return await database_result(name, args, database.parent)
                 return await app_call(name, args, tools, database.parent, registry, browser,
-                                      share=share, profile_name=profile.name, runtime=runtime)
+                                      share=share, profile_name=profile.name, runtime=runtime, chat_origin=chat_origin)
 
             async def list_resources(_context, params):
                 cursor = types.PaginatedRequestParams(cursor=params.cursor) if params else None
@@ -559,9 +581,10 @@ def main() -> None:
     parser.add_argument("--database", type=Path, required=True)
     parser.add_argument("--ready-file", type=Path)
     parser.add_argument("--viewer-socket", type=Path)
+    parser.add_argument("--chat-origin")
     args = parser.parse_args()
     try:
-        asyncio.run(serve(args.tabbraid, args.profile, args.database, args.ready_file, args.viewer_socket))
+        asyncio.run(serve(args.tabbraid, args.profile, args.database, args.ready_file, args.viewer_socket, args.chat_origin))
     finally:
         if args.ready_file is not None:
             args.ready_file.unlink(missing_ok=True)

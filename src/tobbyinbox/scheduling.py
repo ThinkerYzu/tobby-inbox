@@ -22,6 +22,7 @@ from tobbyinbox.browser import state_path, tabbraid_command
 from tobbyinbox.scripts import ScriptRegistry, service_origin, validate_script_arguments
 
 BROWSER_JOB_PREFIX = "tobbyinbox:browser:v1\n"
+APPLICATION_JOB_PREFIX = "tobbyinbox:application:v1\n"
 SCHEDULER_MODES = ("bundled", "external")
 TICK_INTERVAL = 10 * 60
 logger = logging.getLogger(__name__)
@@ -45,6 +46,74 @@ class BrowserJob:
         if prompt.startswith(BROWSER_JOB_PREFIX):
             return cls(**json.loads(prompt.removeprefix(BROWSER_JOB_PREFIX)))
         return None
+
+
+@dataclass(frozen=True)
+class ApplicationJob:
+    name: str
+    revision: int
+    dependencies: dict
+    arguments: dict
+    grants: dict
+    required_grants: dict
+    profile: str
+    notify: bool
+
+    def validate(self, registry):
+        from .application_tools import matches
+
+        if type(self.revision) is not int or self.revision < 1:
+            raise ValueError("Missing application revision.")
+        app = registry.get_application(self.name, self.revision)
+        if app["sdk_version"] != 1 or self.dependencies != app["dependencies"]:
+            raise ValueError("Application dependencies changed.")
+        if not isinstance(self.arguments, dict) or not matches(app["input_schema"], self.arguments):
+            raise ValueError("Invalid application arguments.")
+        if self.grants != self.required_grants:
+            raise PermissionError("Scheduled grants changed.")
+        for method, scope in self.grants.items():
+            allowed = app["permissions"].get(method)
+            if method in ("db.query", "db.batch"):
+                valid = scope is True and allowed is True
+            else:
+                valid = (method in ("library.read", "library.write", "browser.run", "browser.send")
+                         and isinstance(scope, list) and isinstance(allowed, list)
+                         and all(isinstance(item, str) and item in allowed for item in scope))
+            if not valid:
+                raise PermissionError("Application grant unavailable.")
+        if self.grants.get("browser.run"):
+            if not re.fullmatch(r"[0-9a-f]{64}", self.profile):
+                raise ValueError("Invalid browser profile.")
+            for alias in self.grants["browser.run"]:
+                pin = self.dependencies[alias]
+                if type(pin["revision"]) is not int or pin["revision"] < 1:
+                    raise ValueError("Missing browser revision.")
+                script = registry.get(pin["name"], pin["revision"])
+                if script["origin"] != pin["origin"] or not pin["origin"].startswith("https://"):
+                    raise PermissionError("Invalid browser origin.")
+
+
+def application_prompt(cfg, name, *, grants, arguments, revision=None, profile="", notify=False):
+    if Path(cfg.claude_bin).name != "tobbyinbox-scheduled-run":
+        raise ValueError("Application schedules require the TobbyInbox worker.")
+    registry = ScriptRegistry(cfg.root.parent / "scripts.sqlite3")
+    app = registry.get_application(name, revision)
+    job = ApplicationJob(name, app["revision"], app["dependencies"], arguments, grants, grants, profile, notify)
+    job.validate(registry)
+    return APPLICATION_JOB_PREFIX + json.dumps(asdict(job), allow_nan=False)
+
+
+def revoke_application_grant(cfg, task_id, method):
+    """Invalidate the schedule until explicitly authorized again."""
+    with core.open_store(cfg) as store, store.conn:
+        store.conn.execute("BEGIN IMMEDIATE")
+        task = core.resolve(store, task_id)
+        if not task.prompt.startswith(APPLICATION_JOB_PREFIX):
+            raise ValueError("Expected an application schedule.")
+        job = ApplicationJob(**json.loads(task.prompt.removeprefix(APPLICATION_JOB_PREFIX)))
+        job.grants.pop(method)
+        prompt = APPLICATION_JOB_PREFIX + json.dumps(asdict(job), allow_nan=False)
+        return core.modify_task(store, cfg, task.id, prompt=prompt)
 
 
 def configure_run_limit(root: Path, limit: int | None) -> None:
@@ -142,7 +211,7 @@ def task_prompt(
     notify: bool = False,
 ) -> str:
     if not name:
-        if not prompt.strip() or prompt.startswith(BROWSER_JOB_PREFIX):
+        if not prompt.strip() or prompt.lstrip().startswith((BROWSER_JOB_PREFIX, APPLICATION_JOB_PREFIX)):
             raise ValueError("Enter a prompt for the scheduled task.")
         return prompt
     if Path(cfg.claude_bin).name != "tobbyinbox-scheduled-run":

@@ -14,7 +14,7 @@ def matches(schema, value):
     return Draft202012Validator(schema, registry=Registry()).is_valid(value)
 
 
-async def application_call(name, args, state, registry, runtime):
+async def application_call(name, args, state, registry, runtime, *, browser=None):
     if name == "applications.list":
         return {"applications": registry.list_applications()}
     if name == "applications.inspect":
@@ -32,7 +32,7 @@ async def application_call(name, args, state, registry, runtime):
     if not matches(app["input_schema"], args["arguments"]):
         return {"error": "Invalid application input."}
 
-    binding = ApplicationServices(state, registry, app, args["grants"], read_only=inline)
+    binding = ApplicationServices(state, registry, app, args["grants"], browser=browser, read_only=inline)
     started = monotonic()
     run_id = uuid4().hex
     status = "failed"

@@ -1,6 +1,9 @@
-"""Run a scheduler-authorized browser script or submit a prompt to the selected agent."""
+"""Run a scheduled application, browser script or agent prompt."""
 
 import asyncio
+from contextlib import AsyncExitStack, asynccontextmanager, aclosing
+import fcntl
+from uuid import uuid4
 import json
 import os
 from pathlib import Path
@@ -18,7 +21,10 @@ from tobbyinbox.browser import (
     codex_args, opencode_args, profile_path, tabbraid_command, write_opencode_config,
 )
 
-from tobbyinbox.scheduling import BrowserJob
+from tobbyinbox.scheduling import APPLICATION_JOB_PREFIX, ApplicationJob, BrowserJob, control_task
+from tobbyinbox.application_runtime import ApplicationRuntime, RuntimeFailure
+from tobbyinbox.application_tools import application_call
+from tobbyinbox.personal_data import _lease
 from tobbyinbox.scripts import ScriptRegistry, run_script
 
 
@@ -262,6 +268,73 @@ async def cancellable(run) -> str:
 AGENT_RESULTS = {"opencode": (opencode_result, "OpenCode"), "codex": (codex_result, "Codex")}
 
 
+@asynccontextmanager
+async def restricted_browser(profile, job):
+    # Only a policy-enforcing adapter may supply a BrowserSession.
+    raise RuntimeFailure("browser_policy_unavailable")
+    yield
+
+
+async def application_result(state, job):
+    registry = ScriptRegistry(state / "scripts.sqlite3")
+    status = "invalid_schedule"
+    async with AsyncExitStack() as stack:
+        try:
+            job.validate(registry)
+            browser = None
+            if job.grants.get("browser.run"):
+                profile = state / "profiles" / job.profile
+                profile.mkdir(parents=True, exist_ok=True)
+                try:
+                    stack.enter_context(_lease(profile / ".viewer.lock", fcntl.LOCK_EX, "busy"))
+                except ValueError:
+                    raise RuntimeFailure("profile_busy") from None
+                browser = await stack.enter_async_context(restricted_browser(profile, job))
+                if not browser or not browser.authorize:
+                    raise RuntimeFailure("browser_policy_unavailable")
+        except PermissionError:
+            status = "denied"
+        except RuntimeFailure as error:
+            status = error.reason
+        except (KeyError, ValueError, TypeError):
+            pass
+        else:
+            runtime = await stack.enter_async_context(aclosing(ApplicationRuntime((tabbraid_command(),))))
+            args = dict(name=job.name, revision=job.revision, arguments=job.arguments, grants=job.grants)
+            return await application_call("applications.run", args, state, registry, runtime, browser=browser)
+
+    result = dict(run_id=uuid4().hex, revision=job.revision, status=status,
+                  duration_ms=0, operation_counts={}, acknowledged_writes={})
+    registry.record_application_run(name=job.name, **result)
+    return result
+
+
+def run_application(cfg, task, run_id):
+    sys.stdin.readline()
+    failed = True
+    notify = False
+    try:
+        job = ApplicationJob(**json.loads(task.prompt.removeprefix(APPLICATION_JOB_PREFIX)))
+        notify = job.notify
+        result = asyncio.run(cancellable(application_result(cfg.root.parent, job)))
+        failed = result["status"] != "success"
+        if result["status"] == "sign_in_required":
+            control_task(cfg, task.id, "pause")
+            result["action"] = "Sign in and check prior writes before explicitly resuming this schedule."
+        elif result["status"] == "outcome_unknown":
+            control_task(cfg, task.id, "pause")
+            result["action"] = "Check for incomplete writes before explicitly resuming this schedule."
+        text = json.dumps(result, allow_nan=False)
+    except Exception:
+        text = "Scheduled application could not complete. Check the revision and run history."
+    if notify:
+        with core.open_store(cfg) as store:
+            title = task.name + (" failed" if failed else " finished")
+            core.notify(store, task.id, run_id, title, text[:4000])
+    output(text, error=failed)
+    return 0
+
+
 def main() -> int:
     args = sys.argv[1:]
     mcp = scheduler_mcp(args)
@@ -271,6 +344,8 @@ def main() -> int:
     run_id = context["AI_CRONTAB_RUN_ID"]
     with core.open_store(cfg) as store:
         task = core.resolve(store, task_id)
+    if task.prompt.startswith(APPLICATION_JOB_PREFIX):
+        return run_application(cfg, task, run_id)
     job = BrowserJob.decode(task.prompt)
     if job is None:
         try:

@@ -316,7 +316,7 @@ asyncio.run(login())
             share = viewer.shared
             assert share, store.get_run(run_id)
             assert share.timeout is None
-            assert "Waiting for sign-in" in (await client.get("/schedule")).text
+            assert "Waiting for you" in (await client.get("/schedule")).text
             note = await client.get(f"/schedule/notifications/{share.note_id}")
             assert share.url in note.text
             page = await client.get(share.url)
@@ -366,13 +366,22 @@ async def test_scheduled_login_keeps_tabbraid_runtime(origins, upstream, tmp_pat
         async with Client(server, mode="2026-07-28", read_timeout_seconds=20) as client:
             opened = await client.call_tool("runtime.open", {"url": upstream[1], "operation_id": "open"})
             assert not opened.is_error and "viewer_url" not in opened.structured_content
-            pending = asyncio.create_task(client.call_tool("browser.login", {}))
+            from tobbyinbox.browser_mcp import SHARE_TOOL
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            assert "browser.login" not in tools
+            assert tools["browser.share"].input_schema == SHARE_TOOL.input_schema
+            args = {"runtime_id": opened.structured_content["runtime_id"],
+                    "instructions": "Complete the verification on this page."}
+            wrong = await client.call_tool("browser.share", dict(args, runtime_id="wrong"))
+            assert wrong.is_error and not viewer.shared
+            pending = asyncio.create_task(client.call_tool("browser.share", args))
             for _ in range(50):
                 if viewer.shared or pending.done():
                     break
                 await asyncio.sleep(0.1)
             assert viewer.shared and not pending.done()
             share = viewer.shared
+            assert share.instructions == args["instructions"]
             share.login_done = True
             share.login.unlink()
             viewer.finish_share(share)

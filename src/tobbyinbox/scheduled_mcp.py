@@ -12,7 +12,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
 from tobbyinbox.browser_mcp import (
-    GUIDE_TOOL, LIBRARY_TOOLS, SCRIPT_TOOLS, TODO_TOOLS, app_call, result, tool,
+    GUIDE_TOOL, LIBRARY_TOOLS, SCRIPT_TOOLS, SHARE_TOOL, TODO_TOOLS, app_call, result,
 )
 from tobbyinbox.browser_share import BrowserShare, share_tools
 from tobbyinbox.personal_data import state_lease
@@ -102,10 +102,11 @@ async def serve(state: Path, profile: Path, command: str, socket=None, run_id=No
     lock = asyncio.Lock()
     if share:
         upstream = {item.name: item for item in share_tools(list(upstream.values()))}
-        upstream["browser.login"] = tool(
-            "browser.login", "Wait for the owner to sign in on the current runtime. "
-            "Never request credentials. Verify account access after Done.", {}, (),
-        )
+        upstream[SHARE_TOOL.name] = SHARE_TOOL.model_copy(update={
+            "description": "Share the live page for sign-in or another manual step. "
+                           "Give brief instructions without secrets. The owner is notified "
+                           "and this call waits for Done. Verify the result before continuing.",
+        })
 
     async def list_tools(_context, params):
         return types.ListToolsResult(tools=list({**upstream, **TOOLS}.values()))
@@ -117,17 +118,23 @@ async def serve(state: Path, profile: Path, command: str, socket=None, run_id=No
     async def dispatch(params):
         name, args = params.name, dict(params.arguments or {})
         try:
-            if share and name == "browser.login":
-                if not share.runtime_id:
-                    raise ValueError("Open the sign-in page first.")
-                await share.start(share.runtime_id, "Sign in, then click Done to resume the scheduled task.",
-                                  login_run=run_id)
+            if share and name == SHARE_TOOL.name:
+                runtime_id = args.get("runtime_id")
+                instructions = args.get("instructions")
+                if not runtime_id or runtime_id != share.runtime_id:
+                    raise ValueError("Use the current open runtime.")
+                if not isinstance(instructions, str) or not 1 <= len(instructions.strip()) <= 1000:
+                    raise ValueError("Provide brief instructions for the owner.")
+                current = await browser.call_tool("page.info", {"runtime_id": runtime_id})
+                if current.is_error:
+                    raise ValueError("Open the page before sharing it.")
+                await share.start(runtime_id, instructions.strip(), login_run=run_id)
                 try:
                     while not (await share._command("status"))["done"]:
                         await asyncio.sleep(0.4)
                 finally:
                     share.close()
-                return result({"message": "Owner returned control. Verify sign-in before continuing."})
+                return result({"message": "Owner returned control. Verify the requested step before continuing."})
             if name in TOOLS:
                 return await app_call(name, args, TOOLS, state, registry, browser)
             if name in upstream:

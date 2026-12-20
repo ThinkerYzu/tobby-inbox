@@ -36,7 +36,7 @@ def wait(cfg, proc, reader, warn_at, deadline):
             if status is not None:
                 if status == "skip" or not (directory / "viewer.sock").exists():
                     supervisor._kill(proc, cfg.grace_sec)
-                    return model.FAILED, proc.poll(), "Sign-in interrupted or skipped by owner."
+                    return model.FAILED, proc.poll(), "Browser handoff interrupted or skipped by owner."
                 if deadline:
                     deadline += now - previous
                 if warn_at:
@@ -67,7 +67,7 @@ def main():
             os.environ["TOBBY_LOGIN_RUN"] = sys.argv[-1]
         elif any(Path(socket).parent.glob("r_*")):
             if "run-now" in sys.argv:
-                print("Resolve the pending browser sign-in first.", file=sys.stderr)
+                print("Resolve the pending browser handoff first.", file=sys.stderr)
                 return 1
             return 0
         else:

@@ -305,7 +305,7 @@ async def finish_shared(request: Request, share_id: str, lease: Annotated[str, F
     if share.session and secrets.compare_digest(lease.encode(), share.session.relay_token.encode()):
         if share.login:
             if action not in ("done", "skip", "cancel"):
-                raise HTTPException(400, "Invalid sign-in action")
+                raise HTTPException(400, "Invalid handoff action")
             if action == "cancel":
                 from tobbyinbox.scheduling import control_task, scheduler_config
                 control_task(scheduler_config(), share.task_id, "pause")

@@ -235,14 +235,14 @@ class ViewerManager:
             share.login = self.share_socket.parent / run_id
             self.reopen_share(share)
             share.login.touch()
-            share.note_id = core.notify(store, task.id, run_id, f"Sign in for {task.name}",
-                                        "Open the Browser tab to sign in. Later tasks are pending.")
+            share.note_id = core.notify(store, task.id, run_id, f"Browser action needed for {task.name}",
+                                        "Open the Browser tab to complete the requested step. Later tasks are pending.")
 
     def _share_command(self, share: SharedViewer, request: dict) -> dict:
         action = request["action"]
         if share.login:
             if action != "status":
-                raise ValueError("Invalid sign-in request")
+                raise ValueError("Invalid browser handoff")
             return {"done": share.login_done}
         if action == "agent_begin":
             if share.session:
@@ -263,7 +263,7 @@ class ViewerManager:
         if self.shared is share:
             return
         if share.login and share.note_id is not None:
-            raise ProfileBusy("This sign-in request has ended.")
+            raise ProfileBusy("This browser handoff has ended.")
         if share.agent_busy:
             raise ProfileBusy("The assistant is using this page. Try again when its browser action finishes.")
         if self.reserved:

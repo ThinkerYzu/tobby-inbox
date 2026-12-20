@@ -11,6 +11,7 @@ from ai_crontab import config, core
 from tobbyinbox.agent_database import database_path
 from tobbyinbox.browser import profile_path, state_path
 from tobbyinbox.library import Library
+from tobbyinbox.scripts import ScriptRegistry
 
 
 @contextmanager
@@ -72,6 +73,11 @@ def reset_personal_data() -> None:
             if store.active_runs():
                 raise ValueError("Wait for the current scheduled runs to finish and retry.")
 
+        scripts = state / "scripts.sqlite3"
+        if scripts.is_symlink():
+            raise ValueError("Cannot reset a linked script registry.")
+        if scripts.exists():
+            ScriptRegistry(scripts).clear_application_runs()
         Library(state).reset_user_profile()
         if chat.exists():
             shutil.rmtree(chat)

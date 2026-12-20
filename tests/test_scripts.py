@@ -1,3 +1,7 @@
+from contextlib import closing
+import json
+import sqlite3
+
 import pytest
 from mcp import types
 
@@ -119,3 +123,51 @@ async def test_run_reports_malformed_inputs_and_tab_failure(registry):
     assert browser.evaluation is None
 
     assert await run_script(browser, script, "tab", "read-2", {"message": "hi"}) == failure
+
+
+@pytest.mark.anyio
+async def test_application_upgrade(tmp_path):
+    path = tmp_path / "scripts.sqlite3"
+    definition = dict(description="old", operation="read", source=SOURCE,
+                      input_schema=INPUTS, output_description="Message")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("""CREATE TABLE scripts (name TEXT NOT NULL, revision INTEGER NOT NULL,
+                    origin TEXT NOT NULL, definition TEXT NOT NULL, PRIMARY KEY(name, revision))""")
+        db.execute("INSERT INTO scripts VALUES ('inbox', 1, ?, ?)", (ORIGIN, json.dumps(definition)))
+        db.execute("CREATE INDEX application_runs ON scripts(origin)")
+    with pytest.raises(sqlite3.OperationalError):
+        ScriptRegistry(path)
+    with closing(sqlite3.connect(path)) as db:
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='applications'").fetchone()
+        assert db.execute("SELECT definition FROM scripts").fetchone() == (json.dumps(definition),)
+        db.execute("DROP INDEX application_runs")
+
+    registry = ScriptRegistry(path)
+    fields = dict(source=SOURCE, description="Import", sdk_version=1,
+                  dependencies={"read": dict(name="inbox", revision=1, origin=ORIGIN)},
+                  permissions={"browser": ["read"]}, input_schema=INPUTS, output_schema=INPUTS)
+    pin = registry.save_application("inbox", **fields)
+    assert pin == dict(name="inbox", revision=1)
+    with pytest.raises(ScriptError):
+        registry.save_application("inbox", **dict(fields, output_schema={"type": "bad"}))
+    registry.save_application("inbox", **dict(fields, source="() => ({})", permissions={}))
+    run = dict(duration_ms=10, status="failed", operation_counts={"db.batch": 2},
+               acknowledged_writes={"db.batch": 1})
+    registry.record_application_run("r", **pin, **run)
+    with pytest.raises(sqlite3.IntegrityError):
+        registry.record_application_run("other", "inbox", 3, **run)
+
+    reopened = ScriptRegistry(path)
+    assert reopened.get_application(**pin) == {**fields, **pin}
+    assert reopened.get_application("inbox")["permissions"] == {}
+    assert reopened.list_applications() == [
+        dict(name="inbox", revision=2, description="Import", sdk_version=1)]
+    history = reopened.get_application_run("r")
+    assert history.pop("recorded_at")
+    assert history == dict(run_id="r", **pin, **run)
+    assert len(reopened.list()) == 1
+    old = reopened.get("inbox", 1)
+    assert old == dict(origin=ORIGIN, **pin, **definition)
+    browser = Browser()
+    await run_script(browser, old, "tab", "read-1", {"message": "hello"}, "child")
+    assert browser.evaluation["script"] == SOURCE

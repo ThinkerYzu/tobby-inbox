@@ -60,6 +60,11 @@ async def test_reset_command_clears_personal_data_and_preserves_settings(tmp_pat
     script = scripts.save("check", "https://example.com", "read", "Read status.",
                           {"type": "object"}, "The status.", "() => 'ok'")
 
+    scripts.save_application("check", description="Check", source="() => 1", sdk_version=1,
+                             dependencies={}, permissions={}, input_schema={}, output_schema={})
+    saved = scripts.get_application("check")
+    scripts.record_application_run("r", "check", 1, duration_ms=1, status="ok",
+                                   operation_counts={}, acknowledged_writes={})
     launcher.main()
     launcher.main()  # Repeating the command is safe.
     assert (profile / ".viewer.lock").stat().st_ino == inode
@@ -75,6 +80,9 @@ async def test_reset_command_clears_personal_data_and_preserves_settings(tmp_pat
     assert scheduling.inbox_state(cfg)[1] == set()
     assert settings.read_text() == '{"agent":"opencode","opencode_local_model":"my-model"}'
     assert (cfg.root / "config.toml").read_bytes() == scheduler_config
+    reopened = ScriptRegistry(scripts.path)
+    assert reopened.get_application("check") == saved
+    assert reopened.get_application_run("r") is None
     assert scripts.list() == [script]
     assert scripts.get("check")["source"] == "() => 'ok'"
 

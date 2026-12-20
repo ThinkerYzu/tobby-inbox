@@ -36,6 +36,7 @@ class ScriptRegistry:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
         with closing(sqlite3.connect(path)) as db, db:
+            db.execute("BEGIN")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS scripts (
                     name TEXT NOT NULL,
@@ -45,6 +46,138 @@ class ScriptRegistry:
                     PRIMARY KEY (name, revision)
                 )
             """)
+
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS applications (
+                    name TEXT NOT NULL, revision INTEGER NOT NULL,
+                    source TEXT NOT NULL, description TEXT NOT NULL,
+                    sdk_version INTEGER NOT NULL, dependencies TEXT NOT NULL,
+                    PRIMARY KEY (name, revision)
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS application_schemas (
+                    name TEXT NOT NULL, revision INTEGER NOT NULL,
+                    input_schema TEXT NOT NULL, output_schema TEXT NOT NULL,
+                    PRIMARY KEY (name, revision),
+                    FOREIGN KEY (name, revision) REFERENCES applications
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS application_grants (
+                    name TEXT NOT NULL, revision INTEGER NOT NULL,
+                    permissions TEXT NOT NULL,
+                    PRIMARY KEY (name, revision),
+                    FOREIGN KEY (name, revision) REFERENCES applications
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS application_runs (
+                    run_id TEXT PRIMARY KEY NOT NULL,
+                    name TEXT NOT NULL, revision INTEGER NOT NULL,
+                    recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    duration_ms INTEGER NOT NULL, status TEXT NOT NULL,
+                    operation_counts TEXT NOT NULL, acknowledged_writes TEXT NOT NULL,
+                    FOREIGN KEY (name, revision) REFERENCES applications
+                )
+            """)
+
+    def save_application(self, name: str, *, source: str, description: str,
+                         sdk_version: int, dependencies: dict, permissions: dict,
+                         input_schema: dict, output_schema: dict) -> dict:
+        """Append a revision. Permission declarations do not authorize execution."""
+        if not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", name):
+            raise ScriptError("Invalid application name.")
+        if not source.strip() or len(source.encode()) > 128 * 1024:
+            raise ScriptError("Supply a JavaScript function of at most 128 KiB.")
+        if type(sdk_version) is not int or sdk_version < 1:
+            raise ScriptError("Invalid SDK version.")
+        if not isinstance(permissions, dict) or not isinstance(dependencies, dict):
+            raise ScriptError("Expected permission and dependency maps.")
+        for schema in (input_schema, output_schema):
+            try:
+                Draft202012Validator.check_schema(schema)
+            except SchemaError as error:
+                raise ScriptError(f"Invalid application schema: {error.message}") from error
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("PRAGMA foreign_keys = ON")
+            db.execute("BEGIN IMMEDIATE")
+            revision, = db.execute(
+                "SELECT COALESCE(MAX(revision), 0)+1 FROM applications WHERE name=?", (name,)
+            ).fetchone()
+            db.execute("INSERT INTO applications VALUES (?, ?, ?, ?, ?, ?)",
+                       (name, revision, source, description, sdk_version,
+                        json.dumps(dependencies, allow_nan=False)))
+            db.execute("INSERT INTO application_schemas VALUES (?, ?, ?, ?)",
+                       (name, revision, json.dumps(input_schema, allow_nan=False),
+                        json.dumps(output_schema, allow_nan=False)))
+            db.execute("INSERT INTO application_grants VALUES (?, ?, ?)",
+                       (name, revision, json.dumps(permissions, allow_nan=False)))
+        return {"name": name, "revision": revision}
+
+    def get_application(self, name: str, revision: int | None = None) -> dict:
+        with closing(sqlite3.connect(self.path)) as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute("""
+                SELECT * FROM applications
+                JOIN application_schemas USING (name, revision)
+                JOIN application_grants USING (name, revision)
+                WHERE name=? AND (? IS NULL OR revision=?)
+                ORDER BY revision DESC LIMIT 1
+            """, (name, revision, revision)).fetchone()
+        if row is None:
+            raise ScriptError("No matching application revision.")
+        record = dict(row)
+        for field in ("dependencies", "permissions", "input_schema", "output_schema"):
+            record[field] = json.loads(record[field])
+        return record
+
+    def list_applications(self) -> list[dict]:
+        with closing(sqlite3.connect(self.path)) as db:
+            db.row_factory = sqlite3.Row
+            return [dict(row) for row in db.execute("""
+                SELECT name, revision, description, sdk_version FROM applications
+                JOIN (SELECT name, MAX(revision) AS revision FROM applications GROUP BY name)
+                USING (name, revision) ORDER BY name
+            """)]
+
+    def record_application_run(self, run_id: str, name: str, revision: int, *,
+                               duration_ms: int, status: str, operation_counts: dict,
+                               acknowledged_writes: dict) -> None:
+        """Store terminal metadata only, with counts by host operation."""
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", status):
+            raise ScriptError("Expected a status code.")
+        for counts in (operation_counts, acknowledged_writes):
+            if not isinstance(counts, dict) or any(
+                not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_.]{0,63}", key)
+                or type(value) is not int or value < 0 for key, value in counts.items()
+            ):
+                raise ScriptError("Expected nonnegative operation counts.")
+        if not run_id or type(duration_ms) is not int or duration_ms < 0:
+            raise ScriptError("Invalid run ID or duration.")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("PRAGMA foreign_keys = ON")
+            db.execute("""
+                INSERT INTO application_runs
+                (run_id, name, revision, duration_ms, status, operation_counts, acknowledged_writes)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (run_id, name, revision, duration_ms, status,
+                  json.dumps(operation_counts), json.dumps(acknowledged_writes)))
+
+    def get_application_run(self, run_id: str) -> dict | None:
+        with closing(sqlite3.connect(self.path)) as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute("SELECT * FROM application_runs WHERE run_id=?", (run_id,)).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        for field in ("operation_counts", "acknowledged_writes"):
+            result[field] = json.loads(result[field])
+        return result
+
+    def clear_application_runs(self) -> None:
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("DELETE FROM application_runs")
 
     def save(
         self,

@@ -539,7 +539,7 @@ def test_tick_respects_saved_limit(tmp_path, limit):
 
 
 @pytest.mark.anyio
-async def test_agent_delete_by_id(tmp_path):
+async def test_agent_delete_by_id(tmp_path, schedule_client):
     from tobbyinbox.browser_mcp import TASK_TOOLS, app_call
     from tobbyinbox.scheduled_mcp import TOOLS
 
@@ -558,6 +558,8 @@ async def test_agent_delete_by_id(tmp_path):
     for name, args in [
         ("results.delete", {"run_id": run_id}),
         ("notifications.delete", {"notification_id": note}),
+        ("notifications.delete", {}),
+        ("results.delete", {}),
         ("notifications.delete", {"notification_id": True}),
         ("results.delete", {"run_id": ""}),
     ]:
@@ -568,10 +570,29 @@ async def test_agent_delete_by_id(tmp_path):
     transcript.parent.mkdir(parents=True, exist_ok=True)
     transcript.write_text("{}\n")
     jobs.get_run(cfg, run_id, mark_seen=True)
+    other = jobs.create_task(cfg, "Other", "0 8 * * *", "Other work.")
+    with core.open_store(cfg) as store:
+        keep = store.claim_run(other.id, now)
+        store.finish_run(keep, "ok", now, summary="Keep")
+        alert = core.notify(store, other.id, keep, "Other alert", "Keep")
+
+    async def check_tabs(result_present, note_present):
+        for tab, target, retained_id, present in [
+            ("results", run_id, keep, result_present),
+            ("notifications", note, alert, note_present),
+        ]:
+            path = f"/schedule/{tab}"
+            page = await schedule_client.get(path)
+            assert page.status_code == 200
+            assert (f"{path}/{target}/open" in page.text) == present
+            assert f"{path}/{retained_id}/open" in page.text
+
+    await check_tabs(True, True)
     reply = await call(TASK_TOOLS, "notifications.delete", notification_id=note)
     assert reply.structured_content == {"deleted": True, "id": note}
     assert jobs.get_notification(cfg, note) is None
     assert jobs.result_seen(cfg, run_id)
+    await check_tabs(True, False)
     reply = await call(TOOLS, "results.delete", run_id=run_id)
     assert reply.structured_content == {"deleted": True, "id": run_id}
     assert jobs.get_run(cfg, run_id) is None
@@ -581,3 +602,7 @@ async def test_agent_delete_by_id(tmp_path):
     assert jobs.get_task(cfg, task.id).schedule == task.schedule
     assert (await call(TOOLS, "notifications.delete", notification_id=note)).is_error
     assert (await call(TASK_TOOLS, "results.delete", run_id=run_id)).is_error
+    await check_tabs(False, False)
+    await check_tabs(False, False)  # Reload both lists.
+    assert jobs.get_task(cfg, other.id).schedule == other.schedule
+    assert jobs.get_notification(cfg, alert).run_id == keep

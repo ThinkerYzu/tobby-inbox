@@ -316,6 +316,15 @@ asyncio.run(login())
             share = viewer.shared
             assert share, store.get_run(run_id)
             assert share.timeout is None
+            from tobbyinbox.browser_mcp import TASK_TOOLS, app_call
+
+            for name, args in [
+                ("notifications.delete", {"notification_id": share.note_id}),
+                ("results.delete", {"run_id": run_id}),
+            ]:
+                reply = await app_call(name, args, TASK_TOOLS, tmp_path, None, None)
+                assert reply.is_error
+            assert share.login.read_text() == "" and not share.login_done
             assert "Waiting for you" in (await client.get("/schedule")).text
             note = await client.get(f"/schedule/notifications/{share.note_id}")
             assert share.url in note.text

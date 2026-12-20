@@ -64,7 +64,7 @@ def test_agent_tools(tmp_path):
             assert reply["acknowledged_writes"] == {"db.batch": 1}
 
 
-def test_signed_in_import(tmp_path):
+def test_signed_in_import(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from tobbyinbox.application_services import check_import
 
@@ -97,7 +97,48 @@ def test_signed_in_import(tmp_path):
 
     page = Page()
 
+    from contextlib import asynccontextmanager
+    from tobbyinbox import application_browser as ab
+    closed = []
+
+    async def release():
+        closed.append(True)
+
+    page.aclose = release
+
+    async def probe(command, policy):
+        assert policy == '["https://www.amazon.com"]'
+
+    @asynccontextmanager
+    async def streams(server, **kwargs):
+        assert closed.pop()
+        assert server.args == ["--mcp-stdio", "--browser-origins", '["https://www.amazon.com"]',
+                               "--profile", str(tmp_path), "--reuse-chat-profile"]
+        yield ()
+
+    class Restricted:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def initialize(self):
+            pass
+
+        async def call_tool(self, method, params):
+            if method == "runtime.open":
+                assert params["url"] == origin
+                return SimpleNamespace(is_error=False, structured_content={"runtime_id": "owned"})
+            return await page.call_tool(method, params)
+
+    monkeypatch.setattr(ab, "probe", probe)
+    monkeypatch.setattr(ab, "stdio_client", streams)
+    monkeypatch.setattr(ab, "ClientSession", Restricted)
+
     class Runtime:
+        command = ["true"]
+
         async def run(self, *unused, services, requested):
             batch = services["db.batch"].invoke
             await batch(dict(sql="CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY)", rows=[[]]))
@@ -110,9 +151,11 @@ def test_signed_in_import(tmp_path):
             return {"count": 0}
 
     def run(policy=origin):
+        args["permitted_origins"] = [policy or origin]
         reply = asyncio.run(app_call("applications.run", args, APPLICATION_TOOLS,
                                      tmp_path, registry, page, runtime=Runtime(),
-                                     share=SimpleNamespace(runtime_id="owned"), chat_origin=policy))
+                                     share=SimpleNamespace(runtime_id="owned", close=lambda: None),
+                                     chat_profile=tmp_path if policy else None))
         assert "private" not in reply.model_dump_json()
         return reply.structured_content
 
@@ -121,7 +164,7 @@ def test_signed_in_import(tmp_path):
     assert run()["status"] == "denied"
     grants["browser.authenticated"] = aliases
     assert run(None)["status"] == "browser_policy_unavailable"
-    assert run("https://example.org")["status"] == "browser_policy_unavailable"
+    assert run("https://example.org")["status"] == "denied"
     page.url = "https://example.org"
     assert run()["status"] == "browser_page_unavailable"
     page.url = origin
@@ -145,32 +188,53 @@ def test_signed_in_import(tmp_path):
     assert run()["status"] == "extraction_failed"
 
 
-def test_restricted_chat_startup(tmp_path, monkeypatch):
-    from pathlib import Path
-    from tobbyinbox import application_browser, browser_mcp
+def test_ordinary_chat_startup(tmp_path, monkeypatch):
+    from tobbyinbox import browser_mcp
 
-    origin = "https://www.amazon.com"
-    probes = []
-    roots = []
-    profile = tmp_path / "normal"
-    profile.mkdir()
-    marker = profile / "existing"
-    marker.write_text("saved")
-
-    async def probe(command, policy):
-        probes.append((command, policy))
+    monkeypatch.setenv("TOBBYINBOX_CHAT_ORIGIN", "https://www.amazon.com")
 
     async def inspect(child, *args):
-        assert probes == [("browser", '["https://www.amazon.com"]')]
-        assert child.args[1:4] == ["--browser-origins", probes[0][1], "--profile"]
-        root = Path(child.env["XDG_CACHE_HOME"])
-        assert root.is_dir() and child.args[4:] == [str(profile), "--reuse-chat-profile"]
-        assert not (root / "profile").exists()
-        roots.append(root)
+        assert child.args == ["--mcp-stdio", "--profile", str(tmp_path)]
 
-    monkeypatch.setattr(application_browser, "probe", probe)
     monkeypatch.setattr(browser_mcp, "serve_child", inspect)
-    asyncio.run(browser_mcp.serve("browser", tmp_path / "normal", tmp_path / "scripts.sqlite3",
-                                  None, chat_origin=origin))
-    assert len(roots) == 1 and not roots[0].exists()
-    assert marker.read_text() == "saved"
+    asyncio.run(browser_mcp.serve("browser", tmp_path, tmp_path / "scripts.sqlite3", None))
+
+
+def test_chat_restarts_after_profile_release(monkeypatch):
+    from contextlib import asynccontextmanager
+    from tobbyinbox import browser_mcp
+
+    events = []
+
+    @asynccontextmanager
+    async def streams(child):
+        events.append("open")
+        try:
+            yield ()
+        finally:
+            events.append("close")
+
+    class Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def initialize(self):
+            pass
+
+        async def call_tool(self, method, args):
+            events.append(method)
+
+    monkeypatch.setattr(browser_mcp, "stdio_client", streams)
+    monkeypatch.setattr(browser_mcp, "ClientSession", Client)
+
+    async def run():
+        browser = browser_mcp.ChatBrowser(None)
+        for _ in range(2):
+            await browser.call_tool("runtime.open", {})
+            await browser.aclose()
+
+    asyncio.run(run())
+    assert events == ["open", "runtime.open", "close"] * 2

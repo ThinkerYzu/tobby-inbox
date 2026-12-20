@@ -18,10 +18,12 @@ from tobbyinbox.chat_sessions import ChatHost, ChatTranscriptStore
 def test_tabbraid_keeps_existing_main_profile_for_every_chat(tmp_path, monkeypatch):
     monkeypatch.setenv("TOBBYINBOX_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("TOBBYINBOX_TABBRAID", "test-tabbraid")
+    monkeypatch.setenv("TOBBYINBOX_CHAT_ORIGIN", "https://www.amazon.com")
 
     config = agent_config("inbox", "main")
     server = config.mcp_config["mcpServers"]["tabbraid"]
     args = server["args"]
+    assert "--chat-origin" not in args
     profile = Path(args[args.index("--profile") + 1])
 
     assert server["command"] == sys.executable

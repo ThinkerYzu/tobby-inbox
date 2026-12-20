@@ -8,7 +8,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry
 
 from .scripts import BrowserPermissionError, validate_browser_permissions
-from .application_browser import restricted_browser, POLICY_HELP, actions_for, bind
+from .application_browser import restricted_browser, POLICY_HELP, actions_for
 from .application_runtime import LIMITS, RuntimeFailure, _encode
 from .application_services import SDK, ApplicationServices
 
@@ -48,29 +48,22 @@ async def application_call(name, args, state, registry, runtime, *, browser=None
         grants = args["grants"]
         protected = set(app["permissions"].get("browser.authenticated", []))
         requested = protected.intersection(grants.get("browser.run", []))
-        if requested.difference(grants.get("browser.authenticated", [])):
+        authenticated = grants.get("browser.authenticated")
+        if "permitted_origins" in args:
+            try:
+                _, target = actions_for(registry, app, grants, inline)
+                if args["permitted_origins"] != [target]:
+                    unavailable = "denied"
+            except (ValueError, KeyError, TypeError, PermissionError):
+                unavailable = "denied"
+        if requested.difference(authenticated or []):
             unavailable = "denied"
-        elif grants.get("browser.authenticated"):
-            browser = None
+        elif authenticated and (inline or not chat or not grants.get("browser.run")):
             unavailable = "browser_policy_unavailable"
-            if chat and not inline:
-                client, rid, origin = chat
-                try:
-                    actions, target = actions_for(registry, app, grants, False)
-                    if (target == origin and set(actions) == set(grants["browser.authenticated"])
-                            and all(a[3] == "read" for a in actions.values())):
-                        unavailable = "browser_page_unavailable"
-                        if rid:
-                            async with asyncio.timeout(20):
-                                browser = await bind(client, rid, actions, origin)
-                            unavailable = None
-                except TimeoutError:
-                    unavailable = "browser_setup_timeout"
-                except Exception:
-                    pass
-        elif browser is None and args["grants"].get("browser.run"):
+        elif not unavailable and (authenticated or browser is None) and grants.get("browser.run"):
             browser = await stack.enter_async_context(restricted_browser(
-                runtime.command[0], registry, app, args["grants"], inline, stage=stage))
+                runtime.command[0], registry, app, grants, inline, stage=stage,
+                chat=chat if authenticated else None))
             unavailable = stage[0] if browser is None else None
         return await execute(state, registry, app, args, runtime, browser, inline, unavailable)
 
@@ -83,7 +76,7 @@ async def execute(state, registry, app, args, runtime, browser, inline, unavaila
     reply = {}
     try:
         if unavailable:
-            reply["action"] = ("Check TOBBYINBOX_CHAT_ORIGIN, viewer and open matching page."
+            reply["action"] = ("Check granted origins and profile support. Reopen the matching page in Chat."
                                if args["grants"].get("browser.authenticated") else POLICY_HELP)
             raise RuntimeFailure(unavailable)
         summary = await runtime.run(SDK, app["source"], args["arguments"],

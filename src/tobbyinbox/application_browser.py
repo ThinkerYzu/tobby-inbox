@@ -57,9 +57,15 @@ def actions_for(registry, app, grants, read_only):
     return actions, origin
 
 
-async def connect(stack, command, registry, app, grants, read_only, stage):
+async def connect(stack, command, registry, app, grants, read_only, stage, chat=None):
     actions, origin = actions_for(registry, app, grants, read_only)
-    require(not grants.get("browser.authenticated"))
+    url = origin + "/"
+    if chat is None:
+        require(not grants.get("browser.authenticated"))
+    else:
+        require(not read_only and set(actions) == set(grants["browser.authenticated"]))
+        require(all(action[3] == "read" for action in actions.values()))
+        ordinary, share, profile = chat
     policy = json.dumps([origin])
     executable = shutil.which(command)
     require(executable)
@@ -67,8 +73,23 @@ async def connect(stack, command, registry, app, grants, read_only, stage):
     await probe(command, policy)
     stage[0] = "browser_start_failed"
     root = stack.enter_context(TemporaryDirectory(prefix="tobby-app-"))
-    server = StdioServerParameters(command=command, args=[
-        "--mcp-stdio", "--browser-origins", policy, "--profile", root + "/profile"],
+    flags = ["--mcp-stdio", "--browser-origins", policy, "--profile"]
+    if chat is None:
+        flags.append(root + "/profile")
+    else:
+        stage[0] = "browser_page_unavailable"
+        require(share.runtime_id)
+        info = await ordinary.call_tool("page.info", {"runtime_id": share.runtime_id})
+        require(not info.is_error)
+        url = next(frame["url"] for frame in info.structured_content["frames"]
+                   if frame["frame_id"] == "main" and frame.get("ready"))
+        require(service_origin(url) == origin)
+        flags.extend([str(profile), "--reuse-chat-profile"])
+        stage[0] = "browser_start_failed"
+        share.close()
+        share.runtime_id = share.viewer_url = None
+        await ordinary.aclose()
+    server = StdioServerParameters(command=command, args=flags,
         env={"XDG_CACHE_HOME": root})
     # The viewer prints a private access token on stderr.
     log = stack.enter_context(open(os.devnull, "w"))
@@ -77,7 +98,7 @@ async def connect(stack, command, registry, app, grants, read_only, stage):
     await client.initialize()
     stage[0] = "browser_open_failed"
     opened = await client.call_tool("runtime.open", dict(
-        url=origin + "/", operation_id=secrets.token_hex(16)))
+        url=url, operation_id=secrets.token_hex(16)))
     require(not opened.is_error)
     rid = opened.structured_content["runtime_id"]
     stage[0] = "browser_page_unavailable"
@@ -106,13 +127,13 @@ async def bind(client, rid, actions, origin):
 
 
 @asynccontextmanager
-async def restricted_browser(command, registry, app, grants, read_only, *, stage=None):
+async def restricted_browser(command, registry, app, grants, read_only, *, stage=None, chat=None):
     if stage is None:
         stage = ["browser_policy_unavailable"]
     async with AsyncExitStack() as stack:
         try:
             async with asyncio.timeout(20):
-                session = await connect(stack, command, registry, app, grants, read_only, stage)
+                session = await connect(stack, command, registry, app, grants, read_only, stage, chat)
         except TimeoutError:
             stage[0] = "browser_setup_timeout"
             session = None

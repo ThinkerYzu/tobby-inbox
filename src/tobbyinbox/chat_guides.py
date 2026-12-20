@@ -7,7 +7,7 @@ CHAT_GUIDES = {
         "For authorized transfers check applications.list and applications.inspect first. "
         "Use SDK 1 async (args, {db, library, browser}) => {...}. Declare db.query and db.batch as "
         "booleans, library.read and library.write as exact path lists. For signed-in Amazon imports require explicit user approval, "
-        "TOBBYINBOX_CHAT_ORIGIN=https://www.amazon.com and an open orders page in Chat. "
+        "an open orders page in Chat and permitted_origins=[\"https://www.amazon.com\"]. The run reloads it and closes the viewer. Reopen with runtime.open afterward. "
         "Pin a read dependency by name, revision, origin and output_schema. Declare and grant "
         "the same aliases for browser.run, browser.authenticated and browser.send (arguments). "
         "Use browser.run(alias,{year,start_index}). Upgrade old parsers before running. Return "

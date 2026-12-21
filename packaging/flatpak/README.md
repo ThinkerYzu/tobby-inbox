@@ -156,6 +156,8 @@ To test a local TabBraid build, supply its wheel.
 ./packaging/flatpak/build.sh --local-agents --tabbraid-wheel /path/to/tabbraid-WHEEL.whl
 ```
 
+The script adds the [Chat profile patch](chat-profile.patch) to every supplied TabBraid wheel. Application scripts need it to run signed in with the Chat profile. The build stops if the patch does not apply or its [check](check-chat-profile.py) fails. The pinned TabBraid release does not include the patch, so signed-in application runs need a bundle built with `--tabbraid-wheel`.
+
 To update either Python package, run `python3 packaging/flatpak/resolve-wheels.py TOBBYINBOX_VERSION TABBRAID_VERSION` and save its output as `packaging/flatpak/python-wheels.json`. To update Claude Code, verify the vendor's signed release manifest and update the version and `linux-x64` SHA-256 in the launcher. [Claude Code binary verification](https://code.claude.com/docs/en/setup#binary-integrity-and-code-signing)
 
 The bundled agent-proxy reads chat transcripts from the `CLAUDE_CONFIG_DIR` set by the launcher. The launcher uses Claude Code's `IS_DEMO` option to skip terminal onboarding in the hidden web chat session. [Claude Code environment variables](https://code.claude.com/docs/en/env-vars)

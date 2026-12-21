@@ -1,4 +1,4 @@
-"""Run with the local Flatpak site-packages on PYTHONPATH."""
+"""Check the TabBraid Chat profile patch. Run with the Python that has TabBraid installed."""
 import fcntl
 import os
 from pathlib import Path

@@ -5,14 +5,13 @@ import shutil
 import subprocess
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).parents[1]
 APP_ID = "io.github.ThinkerYzu.TobbyInbox"
 
 
 @pytest.mark.parametrize("version", ["0.1.6.dev10", "0.1.6.dev12", "0.1.6.dev2612211313", "0.1.7"])
-def test_supplied_tabbraid_wheel_gets_checked_chat_patch(tmp_path, version):
+def test_supplied_tabbraid_wheel_is_used_unmodified(tmp_path, version):
     checkout = tmp_path / "checkout"
     shutil.copytree(ROOT / "packaging", checkout / "packaging")
     (checkout / "src/tobbyinbox").mkdir(parents=True)
@@ -39,13 +38,7 @@ def test_supplied_tabbraid_wheel_gets_checked_chat_patch(tmp_path, version):
         env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STAGED": str(staged)},
     )
 
-    module = yaml.safe_load((staged / f"{APP_ID}.yml").read_text())["modules"][0]
-    commands = module["build-commands"]
-    install = next(i for i, command in enumerate(commands) if "tobbyinbox tabbraid" in command)
-    assert commands[install + 1].startswith("patch ")
-    assert commands[install + 1].endswith("< chat-profile.patch")
-    assert commands[install + 2] == "/app/venv/bin/python check-chat-profile.py"
-    paths = {source["path"] for source in module["sources"] if isinstance(source, dict)}
-    assert {"chat-profile.patch", "check-chat-profile.py"} <= paths
+    manifest = f"{APP_ID}.yml"
+    assert (staged / manifest).read_text() == (ROOT / "packaging/flatpak" / manifest).read_text()
     wheels = json.loads((staged / "python-wheels.json").read_text())
     assert {"type": "file", "path": wheel.name} in wheels

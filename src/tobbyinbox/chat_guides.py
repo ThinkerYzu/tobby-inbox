@@ -6,7 +6,9 @@ CHAT_GUIDES = {
     "applications": (
         "For authorized transfers check applications.list and applications.inspect first. "
         "Use SDK 1 async (args, {db, library, browser}) => {...}. Declare db.query and db.batch as "
-        "booleans, library.read and library.write as exact path lists. For signed-in Amazon imports require explicit user approval, "
+        "booleans, library.read and library.write as exact path lists. Before granting browser.authenticated on any site, "
+        "name the site, tell the user the script will act as them there with their saved sign-in, able to see what they can see "
+        "and send requests in their name, and get explicit approval. For signed-in Amazon imports also require "
         "an open orders page in Chat and permitted_origins=[\"https://www.amazon.com\"]. The run reloads it and closes the viewer. Reopen with runtime.open afterward. "
         "Pin a read dependency by name, revision, origin and output_schema. Declare and grant "
         "the same aliases for browser.run, browser.authenticated and browser.send (arguments). "

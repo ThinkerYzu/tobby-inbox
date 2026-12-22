@@ -50,7 +50,10 @@ PERMISSIONS = {
     "properties": {
         "db.query": {"type": "boolean"}, "db.batch": {"type": "boolean"},
         "library.read": RESOURCE_LIST, "library.write": RESOURCE_LIST,
-        "browser.authenticated": RESOURCE_LIST,
+        "browser.authenticated": {**RESOURCE_LIST, "description":
+            "Same aliases as browser.run. The script acts as the user on that site, with their saved sign-in: "
+            "it can see what they can see and send requests in their name. Tell the user this, name the site "
+            "and get their explicit approval before granting it."},
         "browser.run": {**RESOURCE_LIST, "description": "Pinned dependency aliases, never URLs."},
         "browser.send": {**RESOURCE_LIST, "description": "Dependency aliases for arguments or writes. Required in both permissions and grants."},
     },

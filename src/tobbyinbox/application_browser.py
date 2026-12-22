@@ -84,7 +84,7 @@ async def connect(stack, command, registry, app, grants, read_only, stage, chat=
         url = next(frame["url"] for frame in info.structured_content["frames"]
                    if frame["frame_id"] == "main" and frame.get("ready"))
         require(service_origin(url) == origin)
-        flags.extend([str(profile), "--reuse-chat-profile"])
+        flags.append(str(profile))
         stage[0] = "browser_start_failed"
         share.close()
         share.runtime_id = share.viewer_url = None

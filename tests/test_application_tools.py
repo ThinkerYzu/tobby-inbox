@@ -113,7 +113,7 @@ def test_signed_in_import(tmp_path, monkeypatch):
     async def streams(server, **kwargs):
         assert closed.pop()
         assert server.args == ["--mcp-stdio", "--browser-origins", '["https://www.amazon.com"]',
-                               "--profile", str(tmp_path), "--reuse-chat-profile"]
+                               "--profile", str(tmp_path)]
         yield ()
 
     class Restricted:

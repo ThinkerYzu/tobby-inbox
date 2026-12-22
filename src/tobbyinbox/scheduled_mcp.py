@@ -1,9 +1,9 @@
 """Application tools for unattended runs, with lazy access to the Main profile."""
 
+import argparse
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
-import sys
 from tempfile import TemporaryDirectory, TemporaryFile
 
 from mcp import ClientSession, StdioServerParameters, types
@@ -11,6 +11,7 @@ from mcp.client.stdio import stdio_client
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
+from tobbyinbox import scheduling as jobs
 from tobbyinbox.application_runtime import ApplicationRuntime
 from tobbyinbox.browser_mcp import (
     APPLICATION_SCRIPT_TOOLS, GUIDE_TOOL, LIBRARY_TOOLS, SCRIPT_TOOLS, SHARE_TOOL, TASK_TOOLS, TODO_TOOLS, app_call, result,
@@ -55,42 +56,48 @@ async def discover(command):
 
 
 class RunBrowser:
+    """TabBraid on Main for the agent. It starts on first use, so other work never waits for the profile.
+
+    After aclose() or a failed start, the next call starts it again.
+    """
+
     def __init__(self, command, profile):
         self.command = command
         self.profile = profile
-        self.requested = asyncio.Event()
-        self.finished = asyncio.Event()
-        self.ready = asyncio.Event()
-        self.session = None
-        self.error = "TabBraid is unavailable."
+        self.owner = None
 
-    async def serve(self):
+    async def _serve(self, ready, stop):
         # Enter and exit the MCP client's cancellation scopes in the same task.
-        await self.requested.wait()
-        if self.finished.is_set():
-            return
         try:
             async with connection(self.command, self.profile) as session:
-                self.session = session
-                self.ready.set()
-                await self.finished.wait()
+                ready.set_result(session)
+                await stop.wait()
         except ValueError as error:
-            self.error = str(error)
-        finally:
-            self.session = None
-            self.ready.set()
+            if not ready.done():
+                ready.set_exception(error)
 
     async def call_tool(self, name, args):
         if not self.command:
-            raise ValueError(self.error)
-        self.requested.set()
-        await self.ready.wait()
-        if self.session is None:
-            raise ValueError(self.error)
-        return await self.session.call_tool(name, args)
+            raise ValueError("TabBraid is unavailable.")
+        if self.owner is None:
+            self.ready = asyncio.get_running_loop().create_future()
+            self.stop = asyncio.Event()
+            self.owner = asyncio.create_task(self._serve(self.ready, self.stop))
+        try:
+            session = await asyncio.shield(self.ready)
+        except ValueError:
+            await self.aclose()
+            raise
+        return await session.call_tool(name, args)
+
+    async def aclose(self):
+        owner, self.owner = self.owner, None
+        if owner is not None:
+            self.stop.set()
+            await owner
 
 
-async def serve(state: Path, profile: Path, command: str, socket=None, run_id=None):
+async def serve(state: Path, profile: Path, command: str, socket=None, run_id=None, task_id=None):
     runtime = ApplicationRuntime((command or "tabbraid",))
     browser = RunBrowser(command, profile)
     registry = ScriptRegistry(state / "scripts.sqlite3")
@@ -101,7 +108,9 @@ async def serve(state: Path, profile: Path, command: str, socket=None, run_id=No
     if not upstream:
         browser.command = ""
 
-    share = BrowserShare(Path(socket)) if socket and upstream else None
+    # Applications need the open page even when no viewer can share it.
+    page = BrowserShare(Path(socket) if socket else None)
+    share = page if socket and upstream else None
     lock = asyncio.Lock()
     if share:
         upstream = {item.name: item for item in share_tools(list(upstream.values()))}
@@ -110,6 +119,11 @@ async def serve(state: Path, profile: Path, command: str, socket=None, run_id=No
                            "Give brief instructions without secrets. The owner is notified "
                            "and this call waits for Done. Verify the result before continuing.",
         })
+
+    def sign_in_allowed(name, revision, aliases):
+        # Read again for each run, so a removed permission stops the next one.
+        return bool(task_id) and jobs.signed_in_allowed(
+            jobs.scheduler_config(state), task_id, name, revision, aliases)
 
     async def list_tools(_context, params):
         return types.ListToolsResult(tools=list({**upstream, **TOOLS}.values()))
@@ -139,10 +153,15 @@ async def serve(state: Path, profile: Path, command: str, socket=None, run_id=No
                     share.close()
                 return result({"message": "Owner returned control. Verify the requested step before continuing."})
             if name in TOOLS:
-                return await app_call(name, args, TOOLS, state, registry, browser, runtime=runtime)
+                return await app_call(name, args, TOOLS, state, registry, browser, runtime=runtime, share=page,
+                                      chat_profile=profile if browser.command else None,
+                                      sign_in_allowed=sign_in_allowed)
             if name in upstream:
                 reply = await browser.call_tool(name, args)
-                return share.filter_reply(name, reply) if share else reply
+                if share:
+                    return share.filter_reply(name, reply)
+                page.track_page(name, reply)
+                return reply
             return result({"error": "Unknown scheduled tool."}, error=True)
         except ValueError as error:
             return result({"error": str(error)}, error=True)
@@ -151,20 +170,26 @@ async def serve(state: Path, profile: Path, command: str, socket=None, run_id=No
         "TobbyInbox scheduled tools", on_list_tools=list_tools, on_call_tool=call_tool,
         instructions="TabBraid is unavailable." if not upstream else "Use Main for authorized browsing.",
     )
-    async with asyncio.TaskGroup() as group:
-        group.create_task(browser.serve())
+    try:
+        async with stdio_server() as streams:
+            await server.run(*streams, server.create_initialization_options())
+    finally:
+        page.close()
         try:
-            async with stdio_server() as streams:
-                await server.run(*streams, server.create_initialization_options())
+            await browser.aclose()
         finally:
-            if share:
-                share.close()
-            browser.finished.set()
-            browser.requested.set()
             await runtime.aclose()
 
 
 if __name__ == "__main__":
-    state = Path(sys.argv[1])
-    with state_lease(state):
-        asyncio.run(serve(state, Path(sys.argv[2]), sys.argv[3], *sys.argv[4:]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--task-id", help="scheduled task whose saved permissions apply")
+    parser.add_argument("state", type=Path)
+    parser.add_argument("profile", type=Path)
+    parser.add_argument("command", help="TabBraid executable, or empty when it is unavailable")
+    parser.add_argument("socket", nargs="?", help="viewer socket for browser.share")
+    parser.add_argument("run_id", nargs="?")
+    options = parser.parse_args()
+    with state_lease(options.state):
+        asyncio.run(serve(options.state, options.profile, options.command, options.socket, options.run_id,
+                          options.task_id))

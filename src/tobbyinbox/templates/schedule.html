@@ -25,6 +25,12 @@
       <label>Schedule <input name="schedule" value="{{ fields.schedule }}" placeholder="0 9 * * * or 2027-01-10T09:00:00Z" required></label>
       <fieldset><legend>Agent prompt</legend>
         <label>Request <textarea name="prompt">{{ fields.prompt }}</textarea></label>
+        {% if applications %}
+          <p>Applications that may use your saved sign-in. Ask in Chat to change this list.</p>
+          <ul>{% for entry in applications %}
+            <li>{{ entry.name }} revision {{ entry.revision }} · {{ entry["browser.authenticated"] | join(", ") }} · {{ entry.site }}</li>
+          {% endfor %}</ul>
+        {% endif %}
       </fieldset>
       <fieldset><legend>Or run a saved browser script</legend>
         <label>Script name <input name="script" list="scripts" value="{{ fields.script }}"></label>

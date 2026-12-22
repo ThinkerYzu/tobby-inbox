@@ -105,12 +105,13 @@ class StubProxy:
 
 def scheduler_server(tmp_path, monkeypatch):
     # codex_result exports these; restore the environment after the test.
-    for name in ("AI_CRONTAB_ROOT", "AI_CRONTAB_RUN_ID"):
+    for name in ("AI_CRONTAB_ROOT", "AI_CRONTAB_RUN_ID", "AI_CRONTAB_TASK_ID"):
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)
     return {
         "command": "ai-crontab", "args": ["mcp"],
-        "env": {"AI_CRONTAB_ROOT": str(tmp_path / "scheduler"), "AI_CRONTAB_RUN_ID": "r_codex"},
+        "env": {"AI_CRONTAB_ROOT": str(tmp_path / "scheduler"), "AI_CRONTAB_RUN_ID": "r_codex",
+                "AI_CRONTAB_TASK_ID": "t_codex"},
     }
 
 
@@ -146,6 +147,7 @@ async def test_codex_scheduled_prompt_uses_only_the_scheduled_servers(tmp_path, 
     assert json.loads(settings["mcp_servers.tobbyinbox.args"])[:3] == [
         "-m", "tobbyinbox.scheduled_mcp", str(tmp_path),
     ]
+    assert json.loads(settings["mcp_servers.tobbyinbox.args"])[-2:] == ["--task-id", "t_codex"]
     # The run identifiers reach the ai-crontab server by name, not on the command line.
     assert os.environ["AI_CRONTAB_RUN_ID"] == "r_codex"
     assert "AI_CRONTAB_RUN_ID" in json.loads(settings["mcp_servers.ai_crontab.env_vars"])

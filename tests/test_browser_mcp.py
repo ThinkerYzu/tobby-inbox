@@ -110,12 +110,16 @@ async def test_busy_main_does_not_block_scheduled_todos(tmp_path):
     app = StdioServerParameters(command=sys.executable, args=[
         "-m", "tobbyinbox.scheduled_mcp", str(tmp_path), profile, "tabbraid",
     ])
-    async with Client(occupied, mode="2026-07-28") as owner:
-        async with Client(app, mode="2026-07-28", read_timeout_seconds=15) as client:
+    async with Client(app, mode="2026-07-28", read_timeout_seconds=15) as client:
+        async with Client(occupied, mode="2026-07-28") as owner:
+            await owner.call_tool("runtime.list", {})
             reply = await client.call_tool("runtime.list", {})
             assert reply.is_error and "busy" in reply.structured_content["error"]
             assert not (await client.call_tool("todos.list", {})).is_error
             assert not (await owner.call_tool("runtime.list", {})).is_error
+        # A failed start is not remembered once the other user lets go.
+        reply = await client.call_tool("runtime.list", {})
+        assert not reply.is_error, reply
 
 
 @pytest.mark.anyio

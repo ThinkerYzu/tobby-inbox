@@ -1,15 +1,17 @@
 """Check signed-in application runs with a real TabBraid, loopback HTTPS sites and a disposable profile.
 
-Usage: signed_in_profile_check.py MINI_RUNTIME_DIR CERT_DIR WORK_DIR new|old [PYTHON]
+Usage: signed_in_profile_check.py MINI_RUNTIME_DIR CERT_DIR WORK_DIR new|old|scheduled [PYTHON]
 
 MINI_RUNTIME_DIR is the installed TabBraid package. CERT_DIR holds a self-signed `cert` and `key`
 for localhost and 127.0.0.1. WORK_DIR must not exist. `old` expects a TabBraid that refuses a
-profile with data. PYTHON is the interpreter with TabBraid's dependencies (default: this one).
+profile with data. `scheduled` checks the tools of a scheduled agent, with permission saved on its
+task, instead of Chat. PYTHON is the interpreter with TabBraid's dependencies (default: this one).
 """
 import asyncio
 from contextlib import aclosing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import secrets
 import shutil
@@ -18,11 +20,13 @@ import sys
 import threading
 from types import SimpleNamespace
 
-from mcp import StdioServerParameters
+from mcp import Client, StdioServerParameters
 
+from tobbyinbox import scheduling as jobs
 from tobbyinbox.application_runtime import ApplicationRuntime
-from tobbyinbox.browser_mcp import APPLICATION_TOOLS, ChatBrowser, app_call
+from tobbyinbox.browser_mcp import APPLICATION_TOOLS, ChatBrowser, app_call, scheduled_tool
 from tobbyinbox.scripts import ScriptRegistry
+from tobbyinbox.viewer import ViewerManager
 
 
 def install(package, certs, work, python):
@@ -38,6 +42,9 @@ def install(package, certs, work, python):
     launcher = work / "tabbraid"
     launcher.write_text(
         f'#!/bin/sh\nexport HOME="{work}" PYTHONPATH="{site}"\necho "$@" >> "{work}/launches"\n'
+        # With this file present, another process holds the profile when the restricted browser starts.
+        f'case "$*" in "--mcp-stdio --browser-origins"*) if rm "{work}/take-profile" 2>/dev/null; then\n'
+        f'flock "{work}/profile/.viewer.lock" sleep 3 </dev/null >/dev/null 2>&1 & sleep .5; fi;; esac\n'
         f'exec "{python}" -m mini_runtime.tools.view "$@"\n')
     launcher.chmod(0o755)
     return str(launcher)
@@ -50,8 +57,12 @@ class Page(BaseHTTPRequestHandler):
             self.server.requests.append((self.path, cookie))
         who = "signed-in" if "sid=saved" in cookie else "signed-out"
         body = f"<title>Test</title><p id=who>{who}</p>".encode()
+        if self.path == "/wait":
+            body += b"<script>setInterval(() => fetch('/session'), 300)</script>"
         self.send_response(200)
-        if self.path == "/login":
+        session = self.path == "/session" and self.server.owner_ready
+        self.server.signed_in |= session
+        if self.path == "/login" or session:
             self.send_header("Set-Cookie", "sid=saved; Max-Age=3600; Path=/; Secure; HttpOnly")
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
@@ -65,6 +76,7 @@ class Page(BaseHTTPRequestHandler):
 class Site(ThreadingHTTPServer):
     """An HTTPS site that records requests and counts connections, even ones that send nothing."""
     connections = 0
+    owner_ready = signed_in = False
 
     def __init__(self, certs):
         super().__init__(("127.0.0.1", 0), Page)
@@ -164,8 +176,143 @@ async def check(package, certs, work, expected, python):
     print("PASS", expected)
 
 
+async def check_scheduled(package, certs, work, _, python):
+    """A scheduled agent's MCP server: permission, handover, reopening and refusals."""
+    work.mkdir(parents=True)
+    launcher = install(package, certs, work, python)
+    granted, other = Site(certs), Site(certs)
+    origin = f"https://localhost:{granted.server_port}"
+    denied = f"https://127.0.0.1:{other.server_port}"
+    profile = work / "profile"
+    registry = ScriptRegistry(work / "scripts.sqlite3")
+    plain, signed = save_applications(registry, origin, denied)
+    # A second revision exists but stays off the task's list.
+    app = registry.get_application("signed", 1)
+    registry.save_application(**{key: app[key] for key in (
+        "name", "source", "description", "sdk_version", "dependencies", "permissions", "input_schema", "output_schema")})
+
+    def tools(tool, /, **args):
+        return scheduled_tool(tool, args, work, "0" * 64)
+
+    listed = [{"name": "signed", "revision": 1, "browser.authenticated": ["who"]}]
+    task = tools("tasks.schedule", name="Agent", schedule="0 9 * * *", prompt="Import.", applications=listed)["id"]
+    unlisted_task = tools("tasks.schedule", name="Other", schedule="0 9 * * *", prompt="Import.")["id"]
+
+    def server(task_id, profile=profile, *login):
+        return Client(StdioServerParameters(command=sys.executable, args=[
+            "-m", "tobbyinbox.scheduled_mcp", str(work), str(profile), launcher, *login, "--task-id", task_id,
+        ]), mode="2026-07-28", read_timeout_seconds=30)
+
+    cfg = jobs.scheduler_config(work)
+
+    def show(label, data):
+        print(label, data.get("status"), data.get("summary"), "browser_closed:", data.get("browser_closed"))
+
+    async def run(client, args, label):
+        granted.requests.clear()
+        reply = (await client.call_tool("applications.run", args)).structured_content
+        show(label, reply)
+        return reply
+
+    async def alive(client, page):
+        return not (await client.call_tool("page.info", {"runtime_id": page})).is_error
+
+    async with server(task) as client:
+        names = {tool.name for tool in (await client.list_tools()).tools}
+        assert not names & {"tasks.schedule", "tasks.update"}
+        reply = await client.call_tool("tasks.update", {"task_id": task, "applications": listed})
+        assert reply.is_error
+
+        # No page yet, then a page on another site: both are refused with the browser untouched.
+        reply = await run(client, signed, "no page:")
+        assert reply["status"] == "browser_page_unavailable" and not reply["browser_closed"]
+        page = await open_page(client, denied + "/")
+        reply = await run(client, signed, "other site:")
+        assert reply["status"] == "browser_page_unavailable" and not reply["browser_closed"]
+        assert await alive(client, page)
+        page = await open_page(client, origin + "/login", page)
+        page = await open_page(client, origin + "/", page)
+        assert granted.requests[-1] == ("/", "sid=saved")
+        reached = other.connections
+
+        # A revision or application that is not listed is denied and the page stays open.
+        reply = await run(client, {**signed, "revision": 2}, "unlisted revision:")
+        assert reply["status"] == "denied" and not reply["browser_closed"] and await alive(client, page)
+        # Without the grant the profile is empty.
+        reply = await run(client, plain, "no grant:")
+        assert reply["summary"] == dict(who="signed-out", contact="blocked"), reply
+        assert granted.requests == [("/", "")] and await alive(client, page)
+
+        # With it the saved cookie reaches the granted site only.
+        reply = await run(client, signed, "signed in:")
+        assert reply["summary"] == dict(who="signed-in", contact="blocked"), reply
+        assert reply["browser_closed"] and granted.requests == [("/", "sid=saved")]
+        assert other.connections == reached
+        assert not await alive(client, page)
+
+        # The agent browses again, still signed in, and other sites are reachable.
+        page = await open_page(client, origin + "/")
+        assert granted.requests[-1] == ("/", "sid=saved")
+        page = await open_page(client, denied + "/", page)
+        assert other.connections > reached
+
+        # Another program takes the profile between the two browsers. A later attempt succeeds.
+        page = await open_page(client, origin + "/", page)
+        (work / "take-profile").touch()
+        reply = await run(client, signed, "profile taken:")
+        assert reply["status"] == "profile_busy" and reply["browser_closed"] and granted.requests == []
+        assert "token" not in json.dumps(reply)
+        busy = await client.call_tool("runtime.open", dict(url=origin, operation_id=secrets.token_hex(16)))
+        assert busy.is_error and "busy" in busy.structured_content["error"], busy
+        await asyncio.sleep(4)
+        page = await open_page(client, origin + "/")
+        reply = await run(client, signed, "profile free:")
+        assert reply["summary"] == dict(who="signed-in", contact="blocked"), reply
+        page = await open_page(client, origin + "/")
+
+        # Withdrawing permission during the run stops the next application.
+        with jobs.core.open_store(cfg) as store:
+            run_id = store.claim_run(task, jobs.config.utcnow())
+        tools("tasks.update", task_id=task, applications=[])
+        reply = await run(client, signed, "permission removed:")
+        assert reply["status"] == "denied" and not reply["browser_closed"] and await alive(client, page)
+
+    async with server(unlisted_task) as client:
+        page = await open_page(client, origin + "/")
+        reply = await run(client, signed, "task without permission:")
+        assert reply["status"] == "denied" and await alive(client, page)
+
+    # Signed out: the owner signs in through browser.share, then the application runs.
+    tools("tasks.update", task_id=task, applications=listed)
+    os.environ.update(TOBBYINBOX_STATE_DIR=str(work), TOBBYINBOX_APP_ORIGIN="http://127.0.0.1:1",
+                      TOBBYINBOX_VIEWER_ORIGIN="http://127.0.0.1:2")
+    viewers = ViewerManager()
+    async with viewers.accept_shares(), server(task, work / "fresh", str(viewers.share_socket), run_id) as client:
+        page = await open_page(client, origin + "/wait")
+        assert ("/wait", "") in granted.requests
+        sharing = asyncio.create_task(client.call_tool("browser.share", {
+            "runtime_id": page, "instructions": "Sign in."}))
+        while not viewers.shared:
+            assert not sharing.done(), sharing.result()
+            await asyncio.sleep(.1)
+        # The page signs in by itself once the stand-in owner agrees.
+        granted.owner_ready = True
+        while not granted.signed_in:
+            await asyncio.sleep(.1)
+        share = viewers.shared
+        share.login_done = True
+        share.login.unlink()
+        viewers.finish_share(share)
+        assert not (await sharing).is_error
+        reply = await run(client, signed, "after browser.share:")
+        assert reply["summary"] == dict(who="signed-in", contact="blocked"), reply
+        await open_page(client, origin + "/")
+        assert granted.requests[-1] == ("/", "sid=saved")
+    print("PASS scheduled")
+
+
 if __name__ == "__main__":
     package, certs, work, expected, *python = sys.argv[1:]
-    assert expected in ("new", "old")
-    asyncio.run(asyncio.wait_for(check(Path(package), Path(certs).resolve(), Path(work).resolve(),
-                                       expected, *(python or [sys.executable])), 60))
+    checks = {"new": check, "old": check, "scheduled": check_scheduled}
+    asyncio.run(asyncio.wait_for(checks[expected](Path(package), Path(certs).resolve(), Path(work).resolve(),
+                                                  expected, *(python or [sys.executable])), 60))

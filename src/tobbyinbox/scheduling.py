@@ -232,13 +232,112 @@ def task_prompt(
     return BrowserJob(name, script["revision"], url, inputs, profile, executable, notify).encode()
 
 
-def create_task(cfg: config.Config, name: str, schedule: str, prompt: str) -> model.Task:
+def is_agent_prompt(task: model.Task) -> bool:
+    return task.kind == "agent" and not task.prompt.startswith((BROWSER_JOB_PREFIX, APPLICATION_JOB_PREFIX))
+
+
+def signed_in_site(registry: ScriptRegistry, entry: dict) -> str:
+    """Return the one site a permission entry lets its application use signed in.
+
+    Raises ValueError unless the exact revision exists and declares every alias,
+    and all aliases pin read scripts of the same HTTPS origin.
+    """
+    from .application_browser import actions_for
+
+    aliases = entry["browser.authenticated"]
+    app = registry.get_application(entry["name"], entry["revision"])
+    try:
+        if not aliases or not set(aliases) <= set(app["permissions"]["browser.authenticated"]):
+            raise PermissionError
+        _, origin = actions_for(registry, app, {"browser.run": aliases}, True)
+    except (PermissionError, ValueError, KeyError, TypeError) as error:
+        raise ValueError(
+            f"Cannot save sign-in permission for {entry['name']} revision {entry['revision']}. "
+            "Each alias must be declared under browser.run and browser.authenticated, and all "
+            "must pin read scripts of one HTTPS site."
+        ) from error
+    return origin
+
+
+def _permission_table(db: sqlite3.Connection) -> bool:
+    return db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'application_permissions'"
+    ).fetchone() is not None
+
+
+def application_permissions(cfg: config.Config, task_id: str) -> list[dict]:
+    """Return the applications this task may run with the saved sign-in."""
+    with closing(_result_state(cfg)) as db:
+        row = _permission_table(db) and db.execute(
+            "SELECT applications FROM application_permissions WHERE task_id = ?", (task_id,)
+        ).fetchone()
+    return json.loads(row[0]) if row else []
+
+
+def permission_sites(cfg: config.Config, task_id: str) -> list[dict]:
+    """Return the task's permission entries, each with its site for display."""
+    registry = ScriptRegistry(cfg.root.parent / "scripts.sqlite3")
+    entries = application_permissions(cfg, task_id)
+    for entry in entries:
+        try:
+            entry["site"] = signed_in_site(registry, entry)
+        except ValueError:
+            entry["site"] = "unavailable"
+    return entries
+
+
+def signed_in_allowed(cfg: config.Config, task_id: str, name: str, revision: int, aliases: list[str]) -> bool:
+    allowed = {alias for entry in application_permissions(cfg, task_id)
+               if (entry["name"], entry["revision"]) == (name, revision)
+               for alias in entry["browser.authenticated"]}
+    return bool(aliases) and set(aliases) <= allowed
+
+
+def _save_permissions(cfg: config.Config, store, task: model.Task, entries: list[dict]) -> None:
+    """Replace the task's permission list. Call inside the store's write transaction.
+
+    The list lives in a separate file, so the caller commits the task afterward and
+    a failure here leaves the task unchanged.
+    """
+    if entries:
+        if not is_agent_prompt(task):
+            raise ValueError("Only an agent prompt can have applications with sign-in permission.")
+        registry = ScriptRegistry(cfg.root.parent / "scripts.sqlite3")
+        for entry in entries:
+            signed_in_site(registry, entry)
+    with closing(_result_state(cfg)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if entries:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS application_permissions (
+                    task_id TEXT PRIMARY KEY, applications TEXT NOT NULL
+                )
+            """)
+        elif not _permission_table(db):
+            return
+        db.execute("DELETE FROM application_permissions WHERE task_id = ?", (task.id,))
+        if entries:
+            db.execute("INSERT INTO application_permissions VALUES (?, ?)", (task.id, json.dumps(entries)))
+        # ai-crontab deletes tasks without knowing this table.
+        live = {item.id for item in store.list_tasks()}
+        for (task_id,) in db.execute("SELECT task_id FROM application_permissions").fetchall():
+            if task_id not in live:
+                db.execute("DELETE FROM application_permissions WHERE task_id = ?", (task_id,))
+
+
+def create_task(
+    cfg: config.Config, name: str, schedule: str, prompt: str, *, applications: list[dict] | None = None,
+) -> model.Task:
     if not name.strip():
         raise ValueError("Enter a task name.")
     work = cfg.root / "work"
     work.mkdir(mode=0o700, exist_ok=True)
-    with core.open_store(cfg) as store:
-        return core.add_task(store, cfg, name.strip(), prompt, schedule, working_dir=work)
+    with core.open_store(cfg) as store, store.conn:
+        store.conn.execute("BEGIN IMMEDIATE")
+        task = core.add_task(store, cfg, name.strip(), prompt, schedule, working_dir=work)
+        if applications:
+            _save_permissions(cfg, store, task, applications)
+        return task
 
 
 def list_tasks(cfg: config.Config) -> list[model.Task]:
@@ -256,16 +355,30 @@ def get_task(cfg: config.Config, task_id: str) -> model.Task:
         return core.resolve(store, task_id)
 
 
-def change_task(cfg: config.Config, task_id: str, **changes) -> model.Task:
+def change_task(
+    cfg: config.Config, task_id: str, *, applications: list[dict] | None = None, **changes,
+) -> model.Task:
+    """Edit a task. `applications` replaces its sign-in permission list, and None keeps it.
+
+    A running task accepts only a permission change, so the owner can withdraw it at once.
+    """
     if "name" in changes:
         changes["name"] = changes["name"].strip()
         if not changes["name"]:
             raise ValueError("Enter a task name.")
     with core.open_store(cfg) as store, store.conn:
         store.conn.execute("BEGIN IMMEDIATE")
-        if any(run.task_id == task_id for run in store.active_runs()):
-            raise ValueError("Wait for the current run to finish before editing this task.")
-        return core.modify_task(store, cfg, task_id, **changes)
+        if changes:
+            if any(run.task_id == task_id for run in store.active_runs()):
+                raise ValueError("Wait for the current run to finish before editing this task.")
+            task = core.modify_task(store, cfg, task_id, **changes)
+        else:
+            task = core.resolve(store, task_id)
+        if applications is None and not is_agent_prompt(task):
+            applications = []
+        if applications is not None:
+            _save_permissions(cfg, store, task, applications)
+        return task
 
 
 def run_now(cfg: config.Config, task_id: str) -> str:
@@ -294,6 +407,7 @@ def control_task(cfg: config.Config, task_id: str, action: str) -> str | None:
             task = core.resolve(store, task_id)
             if any(run.task_id == task.id for run in store.active_runs()):
                 raise ValueError("Wait for the current run to finish before deleting this task.")
+            _save_permissions(cfg, store, task, [])
             core.remove_task(store, cfg, task.id)
             return None
         if action in ("pause", "resume"):

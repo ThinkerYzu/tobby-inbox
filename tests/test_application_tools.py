@@ -150,6 +150,8 @@ def test_signed_in_import(tmp_path, monkeypatch):
                 pass
             return {"count": 0}
 
+    listed = None
+
     def run(policy=origin):
         if policy == "omitted":
             args.pop("permitted_origins", None)
@@ -158,7 +160,8 @@ def test_signed_in_import(tmp_path, monkeypatch):
         reply = asyncio.run(app_call("applications.run", args, APPLICATION_TOOLS,
                                      tmp_path, registry, page, runtime=Runtime(),
                                      share=SimpleNamespace(runtime_id="owned", close=lambda: None),
-                                     chat_profile=tmp_path if policy else None))
+                                     chat_profile=tmp_path if policy else None,
+                                     sign_in_allowed=listed))
         assert "private" not in reply.model_dump_json()
         return reply.structured_content
 
@@ -169,8 +172,33 @@ def test_signed_in_import(tmp_path, monkeypatch):
     assert run(None)["status"] == "browser_policy_unavailable"
     assert run("https://example.org")["status"] == "denied"
     page.url = "https://example.org"
-    assert run()["status"] == "browser_page_unavailable"
+    refused = run()
+    assert refused["status"] == "browser_page_unavailable" and refused["browser_closed"] is False
     page.url = origin
+    # A schedule that does not list the application is refused before its browser is touched.
+    asked = []
+    listed = lambda *pin: asked.append(pin)
+    refused = run()
+    assert refused["status"] == "denied" and refused["browser_closed"] is False and not closed
+    assert "no permission" in refused["action"] and asked == [("importer", 1, ["orders"])]
+    listed = lambda *pin: True
+    # Another program can take the profile between the two browsers.
+    with monkeypatch.context() as patch:
+        @asynccontextmanager
+        async def busy(server, *, errlog):
+            assert closed.pop()
+            errlog.write("http://127.0.0.1/?token=private\nProfile already in use: private\n")
+            yield ()
+
+        async def disconnected(self):
+            raise RuntimeError("Connection closed")
+
+        patch.setattr(ab, "stdio_client", busy)
+        patch.setattr(Restricted, "initialize", disconnected)
+        refused = run()
+        assert refused["status"] == "profile_busy" and refused["browser_closed"] is True
+        assert refused["acknowledged_writes"] == {}
+    listed = None
     for reason in ("authentication_required", "challenge_required", "extraction_timeout", "private"):
         page.value = {"import_status": reason}
         reply = run()
@@ -178,6 +206,7 @@ def test_signed_in_import(tmp_path, monkeypatch):
         assert "summary" not in reply
         assert reply["acknowledged_writes"] == {"db.batch": 2}
         assert reply["database_affected_rows"] == 2
+        assert reply["browser_closed"] is True
     page.value = dict(import_status="verified_empty", signed_in=True, year=2026, orders=[])
     assert run()["status"] == "extraction_failed"
     page.value["empty_verified"] = True

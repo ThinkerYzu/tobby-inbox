@@ -9,7 +9,9 @@ from mcp import types
 
 
 class BrowserShare:
-    def __init__(self, socket: Path) -> None:
+    """The agent's open page, and its live view in the app when `socket` is given."""
+
+    def __init__(self, socket: Path | None) -> None:
         self.socket = socket
         self.lock = asyncio.Lock()
         self.runtime_id: str | None = None
@@ -86,10 +88,11 @@ class BrowserShare:
             if writer is not None and writer is not self._writer:
                 writer.close()
 
-    def filter_reply(self, name: str, reply: types.CallToolResult) -> types.CallToolResult:
+    def track_page(self, name: str, reply: types.CallToolResult) -> None:
+        """Follow which page is open from a TabBraid tool's reply."""
         data = reply.structured_content
         if reply.is_error or data is None:
-            return reply
+            return
         if name == "runtime.open":
             if self.runtime_id != data.get("runtime_id"):
                 self.close()
@@ -98,7 +101,12 @@ class BrowserShare:
         elif name == "runtime.close":
             self.close()
             self.runtime_id = self.viewer_url = None
-        elif name != "operation.status":
+
+    def filter_reply(self, name: str, reply: types.CallToolResult) -> types.CallToolResult:
+        """Track the page and hide the private viewer address from the agent."""
+        self.track_page(name, reply)
+        data = reply.structured_content
+        if reply.is_error or data is None or name not in ("runtime.open", "runtime.close", "operation.status"):
             return reply
 
         def without_viewer(value):

@@ -65,7 +65,7 @@ def editor(request: Request, cfg, fields: TaskForm, *, task_id=None, error=None)
     registry = ScriptRegistry(cfg.root.parent / "scripts.sqlite3")
     return render(
         request, cfg, "edit", fields=fields, task_id=task_id, error=error,
-        scripts=registry.list(),
+        scripts=registry.list(), applications=jobs.permission_sites(cfg, task_id) if task_id else [],
     )
 
 

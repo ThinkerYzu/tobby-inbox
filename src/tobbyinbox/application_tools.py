@@ -8,7 +8,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry
 
 from .scripts import BrowserPermissionError, validate_browser_permissions
-from .application_browser import restricted_browser, POLICY_HELP, actions_for
+from .application_browser import BrowserSetup, restricted_browser, POLICY_HELP, actions_for
 from .application_runtime import LIMITS, RuntimeFailure, _encode
 from .application_services import SDK, ApplicationServices
 
@@ -17,7 +17,15 @@ def matches(schema, value):
     return Draft202012Validator(schema, registry=Registry()).is_valid(value)
 
 
-async def application_call(name, args, state, registry, runtime, *, browser=None, chat=None):
+SIGN_IN_DENIED_HELP = (
+    "This task has no permission to run that application revision with those aliases signed in. "
+    "Report it. Do not retry with other grants. The owner can change the permission in Chat."
+)
+PROFILE_BUSY_HELP = "Nothing was written. The browser profile is in use. Reopen the page later and run again."
+SIGNED_IN_HELP = "Check granted origins and profile support. Reopen the matching page."
+
+
+async def application_call(name, args, state, registry, runtime, *, browser=None, chat=None, sign_in_allowed=None):
     if name == "applications.list":
         return {"applications": registry.list_applications()}
     if name == "applications.inspect":
@@ -43,8 +51,9 @@ async def application_call(name, args, state, registry, runtime, *, browser=None
         return {"error": "Invalid application input."}
 
     async with AsyncExitStack() as stack:
-        stage = ["browser_policy_unavailable"]
+        setup = BrowserSetup()
         unavailable = None
+        action = None
         grants = args["grants"]
         protected = set(app["permissions"].get("browser.authenticated", []))
         requested = protected.intersection(grants.get("browser.run", []))
@@ -58,17 +67,27 @@ async def application_call(name, args, state, registry, runtime, *, browser=None
                 unavailable = "denied"
         if requested.difference(authenticated or []):
             unavailable = "denied"
+        elif authenticated and not inline and sign_in_allowed and not sign_in_allowed(
+                app["name"], app["revision"], authenticated):
+            unavailable = "denied"
+            action = SIGN_IN_DENIED_HELP
         elif authenticated and (inline or not chat or not grants.get("browser.run")):
             unavailable = "browser_policy_unavailable"
         elif not unavailable and (authenticated or browser is None) and grants.get("browser.run"):
             browser = await stack.enter_async_context(restricted_browser(
-                runtime.command[0], registry, app, grants, inline, stage=stage,
+                runtime.command[0], registry, app, grants, inline, setup=setup,
                 chat=chat if authenticated else None))
-            unavailable = stage[0] if browser is None else None
-        return await execute(state, registry, app, args, runtime, browser, inline, unavailable)
+            unavailable = setup.reason if browser is None else None
+        if unavailable and action is None:
+            action = (PROFILE_BUSY_HELP if unavailable == "profile_busy"
+                      else SIGNED_IN_HELP if authenticated else POLICY_HELP)
+        reply = await execute(state, registry, app, args, runtime, browser, inline, unavailable, action)
+        if authenticated:
+            reply["browser_closed"] = setup.browser_closed
+        return reply
 
 
-async def execute(state, registry, app, args, runtime, browser, inline, unavailable):
+async def execute(state, registry, app, args, runtime, browser, inline, unavailable, action=None):
     binding = ApplicationServices(state, registry, app, args["grants"], browser=browser, read_only=inline)
     started = monotonic()
     run_id = uuid4().hex
@@ -76,8 +95,7 @@ async def execute(state, registry, app, args, runtime, browser, inline, unavaila
     reply = {}
     try:
         if unavailable:
-            reply["action"] = ("Check granted origins and profile support. Reopen the matching page in Chat."
-                               if args["grants"].get("browser.authenticated") else POLICY_HELP)
+            reply["action"] = action
             raise RuntimeFailure(unavailable)
         summary = await runtime.run(SDK, app["source"], args["arguments"],
                                     services=binding.services, requested=binding.requested)

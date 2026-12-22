@@ -150,6 +150,7 @@ async def test_opencode_schedule_configuration(tmp_path, monkeypatch):
         assert "unattended" in (Path(config.cwd) / "AGENTS.md").read_text()
         servers = settings["mcp"]["servers"]
         assert servers["tobbyinbox"]["command"][2:4] == ["tobbyinbox.scheduled_mcp", str(tmp_path)]
+        assert servers["tobbyinbox"]["command"][-2:] == ["--task-id", "t_1"]
         assert servers["datasets"]["command"] == [
             sys.executable, "-m", "tobbyinbox.database_mcp", str(tmp_path),
         ]
@@ -160,5 +161,5 @@ async def test_opencode_schedule_configuration(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="Checked configuration"):
         await scheduled_run.opencode_result({
             "command": "ai-crontab", "args": ["mcp"],
-            "env": {"AI_CRONTAB_ROOT": str(tmp_path / "scheduler")},
+            "env": {"AI_CRONTAB_ROOT": str(tmp_path / "scheduler"), "AI_CRONTAB_TASK_ID": "t_1"},
         }, "Record prices.")

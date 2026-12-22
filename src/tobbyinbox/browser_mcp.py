@@ -53,7 +53,8 @@ PERMISSIONS = {
         "browser.authenticated": {**RESOURCE_LIST, "description":
             "Same aliases as browser.run. The script acts as the user on that site, with their saved sign-in: "
             "it can see what they can see and send requests in their name. Tell the user this, name the site "
-            "and get their explicit approval before granting it."},
+            "and get their explicit approval before granting it. In a scheduled run, the permission saved "
+            "with the task is that approval, and only the applications it lists can use this."},
         "browser.run": {**RESOURCE_LIST, "description": "Pinned dependency aliases, never URLs."},
         "browser.send": {**RESOURCE_LIST, "description": "Dependency aliases for arguments or writes. Required in both permissions and grants."},
     },
@@ -117,6 +118,19 @@ TASK_FIELDS = {
     "name": STRING, "schedule": STRING, "prompt": STRING, "script": STRING,
     "revision": POSITIVE_INTEGER, "url": STRING, "arguments": OBJECT,
     "notify": {"type": "boolean"},
+    "applications": {
+        "type": "array", "maxItems": 20,
+        "items": {
+            "type": "object", "additionalProperties": False,
+            "required": ["name", "revision", "browser.authenticated"],
+            "properties": {"name": STRING, "revision": POSITIVE_INTEGER,
+                           "browser.authenticated": {**RESOURCE_LIST, "minItems": 1}},
+        },
+        "description": "Prompts only. Applications that every run may use with the user's saved sign-in, by exact "
+                       "revision and browser script aliases. Before saving, name each site, tell the user the "
+                       "application will act as them there without asking again, and get a yes. Replaces the "
+                       "whole list. [] removes it. Omit to keep it.",
+    },
 }
 INBOX_FILTERS = {
     "task_id": STRING, "unread_only": {"type": "boolean"},
@@ -323,6 +337,13 @@ def task_data(task, *, detail=False) -> dict:
     return data
 
 
+def task_detail(cfg, task) -> dict:
+    data = task_data(task, detail=True)
+    if jobs.is_agent_prompt(task):
+        data["applications"] = jobs.permission_sites(cfg, task.id)
+    return data
+
+
 def task_execution(cfg, fields, profile, current=None):
     if "prompt" in fields:
         if len(fields) != 1:
@@ -408,7 +429,9 @@ def scheduled_tool(name: str, args: dict, state: Path, profile: str) -> dict:
         return {"tasks": [{**task_data(task), "running": task.id in active} for task in tasks]}
     if name == "tasks.schedule":
         title, schedule = fields.pop("name"), fields.pop("schedule")
-        return task_data(jobs.create_task(cfg, title, schedule, task_execution(cfg, fields, profile)))
+        applications = fields.pop("applications", None)
+        task = jobs.create_task(cfg, title, schedule, task_execution(cfg, fields, profile), applications=applications)
+        return task_detail(cfg, task) if applications else task_data(task)
 
     task_id = fields.pop("task_id")
     try:
@@ -418,7 +441,7 @@ def scheduled_tool(name: str, args: dict, state: Path, profile: str) -> dict:
     if task.id != task_id:
         raise ValueError("Use the exact task ID from tasks.list.")
     if name == "tasks.get":
-        return task_data(task, detail=True)
+        return task_detail(cfg, task)
     if name == "tasks.control":
         action = fields["action"]
         try:
@@ -428,10 +451,10 @@ def scheduled_tool(name: str, args: dict, state: Path, profile: str) -> dict:
         return {"task_id": task_id, "action": action, "run_id": run_id}
     if name != "tasks.update" or not fields:
         raise ValueError("Supply fields to update.")
-    changes = {key: fields.pop(key) for key in ("name", "schedule") if key in fields}
+    changes = {key: fields.pop(key) for key in ("name", "schedule", "applications") if key in fields}
     if fields:
         changes["prompt"] = task_execution(cfg, fields, profile, task_data(task, detail=True))
-    return task_data(jobs.change_task(cfg, task_id, **changes), detail=True)
+    return task_detail(cfg, jobs.change_task(cfg, task_id, **changes))
 
 
 def result(data: dict, *, error: bool = False) -> types.CallToolResult:
@@ -442,8 +465,14 @@ def result(data: dict, *, error: bool = False) -> types.CallToolResult:
     )
 
 
-async def app_call(name, args, tools, state, registry, browser, *, share=None, profile_name=None, runtime=None, chat_profile=None):
-    """Dispatch an advertised application tool after validating its arguments."""
+async def app_call(name, args, tools, state, registry, browser, *, share=None, profile_name=None, runtime=None,
+                   chat_profile=None, sign_in_allowed=None):
+    """Dispatch an advertised application tool after validating its arguments.
+
+    `share` tracks the agent's open page and `chat_profile` is the profile its browser holds;
+    a signed-in application run needs both. `sign_in_allowed(name, revision, aliases)` limits
+    which applications may use the sign-in. Without it, the grant alone is enough, as in Chat.
+    """
     invalid = next(Draft202012Validator(tools[name].input_schema).iter_errors(args), None)
     if invalid is not None:
         return result({"error": "Invalid tool arguments."}, error=True)
@@ -451,7 +480,8 @@ async def app_call(name, args, tools, state, registry, browser, *, share=None, p
         from .application_tools import application_call
         try:
             chat = (browser, share, chat_profile) if share and chat_profile else None
-            data = await application_call(name, args, state, registry, runtime, chat=chat)
+            data = await application_call(name, args, state, registry, runtime, chat=chat,
+                                          sign_in_allowed=sign_in_allowed)
             return result(data, error="error" in data or data.get("status", "success") != "success")
         except Exception:
             return result({"error": "Application request failed."}, error=True)

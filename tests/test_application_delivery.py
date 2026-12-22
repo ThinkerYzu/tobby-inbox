@@ -27,6 +27,11 @@ source = """async ({rows, path}, api) => {
 }"""
 
 
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
 def prepare(state):
     registry = ScriptRegistry(state / "scripts.sqlite3")
     database_tool("database.execute", {"statements": [
@@ -44,7 +49,7 @@ def invoices(state):
 
 
 @pytest.mark.skipif(not candidate, reason="candidate required")
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_transfer(tmp_path):
     registry = prepare(tmp_path)
     rows = [["private-A", 13], ["private-B", 27]]
@@ -92,7 +97,7 @@ def test_schedule(tmp_path, monkeypatch, capsys):
 
 
 @pytest.mark.skipif(not old, reason="legacy wheel required")
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_old():
     async with aclosing(ApplicationRuntime((old,))) as runtime:
         with pytest.raises(RuntimeFailure, match="unavailable"):
@@ -100,7 +105,7 @@ async def test_old():
 
 
 @pytest.mark.skipif(not candidate, reason="candidate required")
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_pinned_browser_import(tmp_path):
     from types import SimpleNamespace
 
@@ -143,7 +148,7 @@ async def test_pinned_browser_import(tmp_path):
 
 
 @pytest.mark.skipif(not candidate or not os.getenv("LIVE_BROWSER"), reason="live HTTPS opt-in")
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_live_browser(tmp_path, monkeypatch, request):
     from tobbyinbox.application_tools import application_call
 
@@ -189,7 +194,7 @@ async def test_live_browser(tmp_path, monkeypatch, request):
         pass
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_browser_alias_diagnostics(tmp_path):
     from types import SimpleNamespace
     from tobbyinbox.application_tools import application_call

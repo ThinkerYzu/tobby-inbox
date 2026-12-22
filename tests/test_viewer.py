@@ -444,7 +444,7 @@ async def test_scheduled_page_replaces_the_browser_tab_after_confirmation(owner,
         tab = await client.get("/browser")
         assert "Close browser" in tab.text and share.url in tab.text
         asked = await client.post(share.url + "/reopen")
-        assert asked.status_code == 200 and "closes the page you have open" in asked.text
+        assert asked.status_code == 409 and "closes the page you have open" in asked.text
         assert 'name="replace" value="true"' in asked.text
         assert not closed and viewer.current is standalone and viewer.shared is None
         denied = await client.post(share.url + "/reopen", data={"replace": "true"}, headers={"Origin": VIEWER_ORIGIN})

@@ -281,7 +281,8 @@ def shared_viewer_page(
             "lease": session.relay_token if session else None, "error": error,
             "confirm": confirm,
         },
-        status_code=409 if error else 200,
+        # The workspace script opens the address of a 200 reply with GET, which this POST route refuses.
+        status_code=409 if error or confirm else 200,
         referrer_policy="same-origin",
     )
 

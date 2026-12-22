@@ -45,6 +45,10 @@ class ProfileBusy(RuntimeError):
     """The profile is in use by a browser operation."""
 
 
+class BrowserOpen(ProfileBusy):
+    """Opening a scheduled task's browser would close the page in the Browser tab."""
+
+
 def _http_origin(host: str, port: int) -> str:
     return f"http://{host}" if port == 80 else f"http://{host}:{port}"
 
@@ -111,6 +115,11 @@ class ViewerSession:
 
 @dataclass
 class SharedViewer:
+    """A page an agent shared. One with `login` belongs to a scheduled run, which waits for the owner.
+
+    A scheduled page is pending until the owner opens it, and again if another scheduled page
+    replaces it. `login_ended` is set once the owner answers.
+    """
     id: str
     instructions: str
     upstream: str
@@ -120,6 +129,8 @@ class SharedViewer:
     task_id: str | None = None
     note_id: int | None = None
     login_done: bool = False
+    login_ended: bool = False
+    uses_main: bool = True
     agent_busy: bool = False
     timeout: asyncio.TimerHandle | None = None
 
@@ -152,6 +163,21 @@ class ViewerManager:
     @property
     def reserved(self) -> bool:
         return self._starting or self._closing is not None or self.current is not None
+
+    @property
+    def logins(self) -> list[SharedViewer]:
+        """Scheduled pages waiting for the owner, whether open or still pending."""
+        return [share for share in self.shares.values() if share.login and not share.login_ended]
+
+    @property
+    def holds_main(self) -> bool:
+        """Whether Chat must stay off the Main profile.
+
+        A scheduled task with its own profile leaves Main free, even while its page is open.
+        """
+        own_page = self.shared is not None and not self.shared.uses_main
+        return (self._starting or self._closing is not None or (self.current is not None and not own_page)
+                or any(share.uses_main for share in self.logins))
 
     @asynccontextmanager
     async def accept_shares(self):
@@ -213,7 +239,7 @@ class ViewerManager:
             pass
         finally:
             if share:
-                if share.login and share.session and share.login.exists():
+                if share.login and not share.login_ended and share.login.exists():
                     share.login.write_text("skip")
                 self.finish_share(share)
                 self.shares.pop(share.id, None)
@@ -222,21 +248,22 @@ class ViewerManager:
 
     def register_login(self, share, run_id):
         from ai_crontab import core
-        from tobbyinbox.scheduling import scheduler_config
+        from tobbyinbox.scheduling import own_profile_paths, scheduler_config
 
         if not re.fullmatch(r"r_[0-9a-f]+", run_id):
             raise ValueError("Invalid run")
-        with core.open_store(scheduler_config()) as store:
+        cfg = scheduler_config()
+        with core.open_store(cfg) as store:
             run = next((run for run in store.active_runs() if run.id == run_id), None)
             if not run:
                 raise ValueError("Inactive run")
             task = core.resolve(store, run.task_id)
             share.task_id = task.id
             share.login = self.share_socket.parent / run_id
-            self.reopen_share(share)
+            share.uses_main = task.id not in own_profile_paths(cfg)
             share.login.touch()
             share.note_id = core.notify(store, task.id, run_id, f"Browser action needed for {task.name}",
-                                        "Open the Browser tab to complete the requested step. Later tasks are pending.")
+                                        "Open the task's browser to complete the requested step. Later tasks are pending.")
 
     def _share_command(self, share: SharedViewer, request: dict) -> dict:
         action = request["action"]
@@ -262,18 +289,41 @@ class ViewerManager:
     def reopen_share(self, share: SharedViewer) -> None:
         if self.shared is share:
             return
-        if share.login and share.note_id is not None:
-            raise ProfileBusy("This browser handoff has ended.")
         if share.agent_busy:
             raise ProfileBusy("The assistant is using this page. Try again when its browser action finishes.")
         if self.reserved:
             raise ProfileBusy("Another browser viewer is already open.")
+        self._show(share)
+        share.timeout = asyncio.get_running_loop().call_later(15 * 60, self.finish_share, share)
+
+    def _show(self, share: SharedViewer) -> None:
         share.session = ViewerSession(
             None, share.upstream, share.upstream_token, secrets.token_urlsafe(32),
         )
         self.shared = share
-        if not share.login:
-            share.timeout = asyncio.get_running_loop().call_later(15 * 60, self.finish_share, share)
+
+    async def open_login(self, share: SharedViewer, *, replace: bool = False) -> None:
+        """Show a scheduled task's page, replacing the viewer that is open.
+
+        Call only when the owner asks for it. A page shared by Chat or by another scheduled
+        task is detached and stays alive. A page in the Browser tab is closed, which needs
+        `replace`; without it this raises BrowserOpen and changes nothing.
+        """
+        await self.wait_for_close()
+        if self.shared is None and self.current is not None:
+            if not replace:
+                raise BrowserOpen("Opening this browser closes the page you have open in the Browser tab.")
+            await self.close()
+        # Closing takes time. The run can end or another browser can start meanwhile.
+        if share.login_ended or share.id not in self.shares:
+            raise ProfileBusy("This browser handoff has ended.")
+        if self.shared is share:
+            return
+        if self.shared is not None:
+            self.finish_share(self.shared)
+        elif self.reserved:
+            raise ProfileBusy("Another browser is starting. Try again.")
+        self._show(share)
 
     def finish_share(self, share: SharedViewer) -> None:
         if share.timeout:

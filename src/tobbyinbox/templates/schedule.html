@@ -9,7 +9,7 @@
     {% for task in tasks %}
       <article>
         <h2><a href="/schedule/tasks/{{ task.id }}">{{ task.name }}</a></h2>
-        <p>{{ task.schedule }} · {% if waiting and waiting.task_id == task.id %}<a href="{{ waiting.url }}">Waiting for you</a>{% elif task.id in running %}Running{% elif not task.enabled %}Paused{% elif task.next_run %}Next {{ task.next_run }}{% else %}No upcoming run{% endif %}</p>
+        <p>{{ task.schedule }} · {% if waiting and task.id in waiting %}<a href="{{ waiting[task.id] }}">Waiting for you</a>{% elif task.id in running %}Running{% elif not task.enabled %}Paused{% elif task.next_run %}Next {{ task.next_run }}{% else %}No upcoming run{% endif %}</p>
         <form class="controls" method="post" action="/schedule/tasks/{{ task.id }}/control">
           <button name="action" value="run">Run now</button>
           {% if task.enabled %}<button name="action" value="pause">Pause</button>
@@ -25,6 +25,11 @@
       <label>Schedule <input name="schedule" value="{{ fields.schedule }}" placeholder="0 9 * * * or 2027-01-10T09:00:00Z" required></label>
       <fieldset><legend>Agent prompt</legend>
         <label>Request <textarea name="prompt">{{ fields.prompt }}</textarea></label>
+        <label>Browser sign-ins <select name="browser_profile">
+          <option value="own"{% if fields.browser_profile != "main" %} selected{% endif %}>This task's own. It asks you to sign in when needed.</option>
+          <option value="main"{% if fields.browser_profile == "main" %} selected{% endif %}>Shared with Chat. It cannot browse while Chat has the browser.</option>
+        </select></label>
+        {% if task_id and own_profile %}<p>Switching to Chat's sign-ins, or to a browser script, deletes the sign-ins saved for this task.</p>{% endif %}
         {% if applications is not none %}
           <p>Applications that may use your saved sign-in. Ask in Chat to change this list.</p>
           {% if applications %}<ul>{% for entry in applications %}
@@ -75,7 +80,7 @@
   {% elif section == "notification" %}
     <h1>{{ note.title }}</h1>
     <pre class="output">{{ note.body }}</pre>
-    {% if login %}<a href="{{ login }}">Open shared browser</a>{% endif %}
+    {% if login %}<form method="post" action="{{ login }}/reopen"><button>Open the task's browser</button></form>{% endif %}
     {% if note.run_id %}<form method="post" action="/schedule/results/{{ note.run_id }}/open"><button>Open result</button></form>{% endif %}
   {% endif %}
 {% endblock %}

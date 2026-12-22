@@ -9,6 +9,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import sqlite3
 import subprocess
@@ -293,6 +294,55 @@ def signed_in_allowed(cfg: config.Config, task_id: str, name: str, revision: int
     return bool(aliases) and set(aliases) <= allowed
 
 
+def _own_profiles(db: sqlite3.Connection) -> dict[str, str]:
+    """Map task IDs to profile keys. A store from an older release has no such table."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'task_profiles'").fetchone():
+        return {}
+    return dict(db.execute("SELECT task_id, profile FROM task_profiles"))
+
+
+def own_profile_paths(cfg: config.Config) -> dict[str, Path]:
+    """Map each task that has its own browser profile to that profile's directory."""
+    with closing(_result_state(cfg)) as db:
+        return {task_id: cfg.root.parent / "profiles" / key for task_id, key in _own_profiles(db).items()}
+
+
+def _delete_profile(path: Path) -> None:
+    """Delete a task's saved sign-ins. Raises ValueError while a browser uses them."""
+    from .personal_data import _lease
+
+    if not path.exists():
+        return
+    with _lease(path / ".viewer.lock", fcntl.LOCK_EX, "The task's browser profile is in use. Try again later."):
+        shutil.rmtree(path)
+
+
+def _save_own_profile(cfg: config.Config, store, task: model.Task, own: bool) -> None:
+    """Give the task its own browser profile, or delete it so the task uses Main.
+
+    Call inside the store's write transaction with no active run of the task. The key
+    is random, so a later task that gets the same ID never inherits the sign-ins.
+    """
+    if own and not is_agent_prompt(task):
+        raise ValueError("Only an agent prompt can have its own browser profile.")
+    profiles = own_profile_paths(cfg)
+    if not own and not profiles:
+        return
+    with closing(_result_state(cfg)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("CREATE TABLE IF NOT EXISTS task_profiles (task_id TEXT PRIMARY KEY, profile TEXT NOT NULL)")
+        if own:
+            db.execute("INSERT OR IGNORE INTO task_profiles VALUES (?, ?)", (task.id, secrets.token_hex(32)))
+        elif task.id in profiles:
+            _delete_profile(profiles[task.id])
+            db.execute("DELETE FROM task_profiles WHERE task_id = ?", (task.id,))
+        # ai-crontab deletes tasks without knowing this table.
+        for task_id in profiles.keys() - {item.id for item in store.list_tasks()} - {task.id}:
+            with suppress(ValueError):
+                _delete_profile(profiles[task_id])
+                db.execute("DELETE FROM task_profiles WHERE task_id = ?", (task_id,))
+
+
 def _save_permissions(cfg: config.Config, store, task: model.Task, entries: list[dict]) -> None:
     """Replace the task's permission list. Call inside the store's write transaction.
 
@@ -327,7 +377,9 @@ def _save_permissions(cfg: config.Config, store, task: model.Task, entries: list
 
 def create_task(
     cfg: config.Config, name: str, schedule: str, prompt: str, *, applications: list[dict] | None = None,
+    own_profile: bool | None = None,
 ) -> model.Task:
+    """Add a task. An agent prompt gets its own browser profile unless `own_profile` is False."""
     if not name.strip():
         raise ValueError("Enter a task name.")
     work = cfg.root / "work"
@@ -337,6 +389,8 @@ def create_task(
         task = core.add_task(store, cfg, name.strip(), prompt, schedule, working_dir=work)
         if applications:
             _save_permissions(cfg, store, task, applications)
+        if is_agent_prompt(task) if own_profile is None else own_profile:
+            _save_own_profile(cfg, store, task, True)
         return task
 
 
@@ -356,9 +410,13 @@ def get_task(cfg: config.Config, task_id: str) -> model.Task:
 
 
 def change_task(
-    cfg: config.Config, task_id: str, *, applications: list[dict] | None = None, **changes,
+    cfg: config.Config, task_id: str, *, applications: list[dict] | None = None,
+    own_profile: bool | None = None, **changes,
 ) -> model.Task:
     """Edit a task. `applications` replaces its sign-in permission list, and None keeps it.
+
+    `own_profile` gives it its own browser profile or returns it to Main, which deletes the
+    sign-ins saved in its own. None keeps the current choice.
 
     A running task accepts only a permission change, so the owner can withdraw it at once.
     """
@@ -368,16 +426,17 @@ def change_task(
             raise ValueError("Enter a task name.")
     with core.open_store(cfg) as store, store.conn:
         store.conn.execute("BEGIN IMMEDIATE")
-        if changes:
+        if changes or own_profile is not None:
             if any(run.task_id == task_id for run in store.active_runs()):
                 raise ValueError("Wait for the current run to finish before editing this task.")
-            task = core.modify_task(store, cfg, task_id, **changes)
-        else:
-            task = core.resolve(store, task_id)
-        if applications is None and not is_agent_prompt(task):
-            applications = []
+        task = core.modify_task(store, cfg, task_id, **changes) if changes else core.resolve(store, task_id)
+        if not is_agent_prompt(task):
+            applications = [] if applications is None else applications
+            own_profile = bool(own_profile)
         if applications is not None:
             _save_permissions(cfg, store, task, applications)
+        if own_profile is not None:
+            _save_own_profile(cfg, store, task, own_profile)
         return task
 
 
@@ -408,6 +467,7 @@ def control_task(cfg: config.Config, task_id: str, action: str) -> str | None:
             if any(run.task_id == task.id for run in store.active_runs()):
                 raise ValueError("Wait for the current run to finish before deleting this task.")
             _save_permissions(cfg, store, task, [])
+            _save_own_profile(cfg, store, task, False)
             core.remove_task(store, cfg, task.id)
             return None
         if action in ("pause", "resume"):

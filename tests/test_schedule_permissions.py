@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import closing
+import fcntl
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -20,6 +21,7 @@ import pytest
 from tobbyinbox import scheduled_run as runner, scheduling as jobs
 from tobbyinbox.app import app
 from tobbyinbox.browser_mcp import TASK_TOOLS, app_call, scheduled_tool
+from tobbyinbox.personal_data import _lease
 from tobbyinbox.scheduled_mcp import TOOLS
 from tobbyinbox.scripts import ScriptRegistry
 
@@ -211,6 +213,98 @@ async def test_edit_page_shows_declared_permissions(tasks, tmp_path, monkeypatch
         assert "Declared permissions unavailable." in missing
 
 
+def own_profile(cfg, task):
+    return jobs.own_profile_paths(cfg).get(task["id"])
+
+
+def test_agent_prompt_has_its_own_profile(tasks, tmp_path, monkeypatch):
+    monkeypatch.setenv("TOBBYINBOX_TABBRAID", sys.executable)
+    cfg = jobs.scheduler_config(tmp_path)
+    plan = dict(schedule="0 9 * * *", prompt="Review notes.")
+    first, second = tasks("schedule", name="First", **plan), tasks("schedule", name="Second", **plan)
+    assert first["browser_profile"] == "own"
+    shared = tasks("schedule", name="Shared", browser_profile="main", **plan)
+    assert shared["browser_profile"] == "main" and own_profile(cfg, shared) is None
+    main = tmp_path / "profiles" / runner.profile_path().name
+    paths = {own_profile(cfg, first), own_profile(cfg, second), main}
+    assert len(paths) == 3 and all(path.parent == main.parent for path in paths)
+
+    def worker_profile(task):
+        return Path(runner.workspace_server(tmp_path, task["id"])["args"][3])
+
+    assert worker_profile(first) == own_profile(cfg, first) and worker_profile(shared) == main
+    path = own_profile(cfg, first)
+    assert path.stat().st_mode & 0o777 == 0o700
+    (path / "cookies").write_text("saved")
+
+    # Other edits keep the profile and its sign-ins.
+    ref = {"task_id": first["id"]}
+    assert tasks("update", **ref, prompt="Review all.")["browser_profile"] == "own"
+    assert tasks("update", **ref, browser_profile="own")["browser_profile"] == "own"
+    assert own_profile(cfg, first) == path and (path / "cookies").exists()
+
+    # A running task or a browser in use blocks the switch and keeps the sign-ins.
+    with core.open_store(cfg) as store:
+        run_id = store.claim_run(first["id"], config.utcnow())
+    with pytest.raises(ValueError, match="current run"):
+        tasks("update", **ref, browser_profile="main")
+    with core.open_store(cfg) as store:
+        store.finish_run(run_id, "ok", config.utcnow())
+    with _lease(path / ".viewer.lock", fcntl.LOCK_EX, "busy"), pytest.raises(ValueError, match="in use"):
+        tasks("update", **ref, browser_profile="main")
+    assert own_profile(cfg, first) == path and (path / "cookies").exists()
+
+    assert tasks("update", **ref, browser_profile="main")["browser_profile"] == "main"
+    assert not path.exists() and worker_profile(first) == main
+    tasks("update", **ref, browser_profile="own")
+    assert own_profile(cfg, first) not in (None, path)
+
+    # A browser script cannot ask for a sign-in, so it uses Main.
+    script = dict(script="orders-import-orders", url=SHOP + "/", arguments={})
+    path = worker_profile(first)
+    assert path.exists()
+    tasks("update", **ref, **script)
+    assert not path.exists() and own_profile(cfg, first) is None
+    with pytest.raises(ValueError, match="Only an agent prompt"):
+        tasks("schedule", name="Script", schedule="0 9 * * *", browser_profile="own", **script)
+    assert "Script" not in {task.name for task in jobs.list_tasks(cfg)}
+
+
+def test_deleted_task_loses_its_profile(tasks, tmp_path):
+    cfg = jobs.scheduler_config(tmp_path)
+    plan = dict(schedule="0 9 * * *", prompt="Review notes.")
+    one, two = tasks("schedule", name="One", **plan), tasks("schedule", name="Two", **plan)
+    paths = [own_profile(cfg, task) for task in (one, two)]
+    for path in paths:
+        path.mkdir(parents=True)
+    tasks("control", task_id=one["id"], action="delete")
+    assert not paths[0].exists() and paths[1].exists()
+    # ai-crontab deletes a task without knowing its profile. The next change cleans up.
+    with core.open_store(cfg) as store:
+        core.remove_task(store, cfg, two["id"])
+    tasks("schedule", name="Three", **plan)
+    assert not paths[1].exists() and len(jobs.own_profile_paths(cfg)) == 1
+
+
+@pytest.mark.anyio
+async def test_edit_page_changes_the_browser_profile(tasks, tmp_path, monkeypatch):
+    monkeypatch.setenv("TOBBYINBOX_ACCESS_TOKEN", "test-token")
+    cfg = jobs.scheduler_config(tmp_path)
+    form = {"name": "Web", "schedule": "0 9 * * *", "prompt": "Review."}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver",
+                                 auth=("tobbyinbox", "test-token"), headers={"Origin": "http://testserver"}) as client:
+        assert '<option value="own" selected>' in (await client.get("/schedule/new")).text
+        assert (await client.post("/schedule/new", data={**form, "browser_profile": "own"})).status_code == 303
+        task, = jobs.list_tasks(cfg)
+        path = f"/schedule/tasks/{task.id}"
+        page = (await client.get(path)).text
+        assert '<option value="own" selected>' in page and "deletes the sign-ins" in page
+        assert task.id in jobs.own_profile_paths(cfg)
+        await client.post(path, data={**form, "browser_profile": "main"})
+        assert '<option value="main" selected>' in (await client.get(path)).text
+        assert jobs.own_profile_paths(cfg) == {}
+
+
 def previous_release(state, site):
     """Load the stores written by source b84a422: three schedules, two results and one read marker."""
     source = Path(__file__).parent / "fixtures" / "schedules-b84a422"
@@ -241,7 +335,8 @@ def test_upgrade_keeps_schedules_and_read_markers(tmp_path, monkeypatch):
         return scheduled_tool("tasks." + tool, args, tmp_path, "0" * 64)
 
     ref = {"task_id": tasks["Prompt"].id}
-    assert call("get", **ref)["applications"] == []
+    assert call("get", **ref)["applications"] == [] and call("get", **ref)["browser_profile"] == "main"
+    assert Path(runner.workspace_server(tmp_path, ref["task_id"])["args"][3]).name == runner.profile_path().name
     assert not jobs.signed_in_allowed(cfg, ref["task_id"], "orders-import", 1, ["orders"])
     seen = jobs.inbox_state(cfg)[1]
     assert len(seen) == 1 and dump() == old

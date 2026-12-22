@@ -199,7 +199,7 @@ body {
   border-radius: .4rem;
 }
 
-.workspace-page :is(input, textarea, button) {
+.workspace-page :is(input, select, textarea, button) {
   max-width: 100%;
   padding: .45rem .7rem;
   border: 1px solid var(--border);

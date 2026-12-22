@@ -27,7 +27,7 @@ from tobbyinbox.schedule_web import schedule_router
 from tobbyinbox.scheduling import scheduler_lifespan
 from tobbyinbox.todos_web import todos_router
 from tobbyinbox.viewer import (
-    ProfileBusy, SharedViewer, ViewerGateway, ViewerManager, ViewerOrigins, ViewerSession,
+    BrowserOpen, ProfileBusy, SharedViewer, ViewerGateway, ViewerManager, ViewerOrigins, ViewerSession,
     has_parent_transport, matches, relay_viewer,
 )
 from tobbyinbox.web_access import CHAT_COOKIE, chat_ticket
@@ -39,8 +39,8 @@ viewer = ViewerManager()
 
 
 def require_chat_profile() -> None:
-    if viewer.reserved:
-        action = "finish the shared browser step" if viewer.shared else "close the browser"
+    if viewer.holds_main:
+        action = "finish the shared browser step" if viewer.shared or viewer.logins else "close the browser"
         raise SubmitRejected(f"The browser profile is in use. Please {action} before using chat.")
 
 
@@ -60,7 +60,7 @@ async def chat_opening(topic: str, session: str) -> str | None:
     if topic != CHAT_TOPIC:
         return None
     await viewer.wait_for_close()
-    if viewer.reserved:
+    if viewer.holds_main:
         return None
     try:
         await chat.host.handoff_profile((topic, session), preserve_current=True)
@@ -216,7 +216,9 @@ async def browser(request: Request) -> HTMLResponse:
     return render_workspace(
         request, "browser.html", {
             "target": viewer_url(origins, session) if session and not session.closed.is_set() else None,
-            "previous_share": next(reversed(viewer.shares.values()), None),
+            "previous_share": next(
+                (share for share in reversed(viewer.shares.values()) if not share.login), None),
+            "logins": viewer.logins,
         },
         referrer_policy="same-origin",
     )
@@ -269,6 +271,7 @@ async def browse_shared(request: Request, share_id: str) -> HTMLResponse:
 
 def shared_viewer_page(
     request: Request, origins: ViewerOrigins, share: SharedViewer, *, error: str | None = None,
+    confirm: str | None = None,
 ) -> HTMLResponse:
     session = share.session
     return render_workspace(
@@ -276,6 +279,7 @@ def shared_viewer_page(
         {
             "share": share, "target": viewer_url(origins, session) if session else None,
             "lease": session.relay_token if session else None, "error": error,
+            "confirm": confirm,
         },
         status_code=409 if error else 200,
         referrer_policy="same-origin",
@@ -283,15 +287,22 @@ def shared_viewer_page(
 
 
 @web_app.post("/browser/shared/{share_id}/reopen", dependencies=[Depends(require_owner)])
-async def reopen_shared(request: Request, share_id: str):
+async def reopen_shared(request: Request, share_id: str, replace: Annotated[bool, Form()] = False):
     origins = browser_origins(request, require_origin=True)
     share = viewer.shares.get(share_id)
     if share is None:
         raise HTTPException(status_code=410, detail="This shared browser link has expired.")
     try:
-        viewer.reopen_share(share)
+        if share.login:
+            await viewer.open_login(share, replace=replace)
+        else:
+            viewer.reopen_share(share)
+    except BrowserOpen as warning:
+        return shared_viewer_page(request, origins, share, confirm=str(warning))
     except ProfileBusy as error:
         return shared_viewer_page(request, origins, share, error=str(error))
+    except (OSError, RuntimeError, TimeoutError) as error:
+        raise HTTPException(status_code=502, detail="Could not close the open browser.") from error
     return RedirectResponse(share.url, status_code=303)
 
 
@@ -309,6 +320,7 @@ async def finish_shared(request: Request, share_id: str, lease: Annotated[str, F
             if action == "cancel":
                 from tobbyinbox.scheduling import control_task, scheduler_config
                 control_task(scheduler_config(), share.task_id, "pause")
+            share.login_ended = True
             if action == "done":
                 share.login_done = True
                 share.login.unlink(missing_ok=True)

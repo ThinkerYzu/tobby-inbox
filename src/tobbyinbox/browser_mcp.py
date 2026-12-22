@@ -131,6 +131,13 @@ TASK_FIELDS = {
                        "application will act as them there without asking again, and get a yes. Replaces the "
                        "whole list. [] removes it. Omit to keep it.",
     },
+    "browser_profile": {
+        "enum": ["own", "main"],
+        "description": "Prompts only. own: the task has its own sign-ins, so it never waits for Chat's browser. It "
+                       "starts signed out everywhere and the task asks the user to sign in when needed. This is the "
+                       "default for a new prompt. main: the task shares Chat's sign-ins and cannot browse while Chat "
+                       "holds the browser. Changing own to main deletes the task's sign-ins, so ask first.",
+    },
 }
 INBOX_FILTERS = {
     "task_id": STRING, "unread_only": {"type": "boolean"},
@@ -341,6 +348,7 @@ def task_detail(cfg, task) -> dict:
     data = task_data(task, detail=True)
     if jobs.is_agent_prompt(task):
         data["applications"] = jobs.permission_sites(cfg, task.id)
+        data["browser_profile"] = "own" if task.id in jobs.own_profile_paths(cfg) else "main"
     return data
 
 
@@ -424,14 +432,16 @@ def scheduled_tool(name: str, args: dict, state: Path, profile: str) -> dict:
         return {**notification_data(note), "body": note.body}
 
     fields = dict(args)
+    own = {"own_profile": fields.pop("browser_profile") == "own"} if "browser_profile" in fields else {}
     if name == "tasks.list":
         tasks, active = jobs.task_overview(cfg)
         return {"tasks": [{**task_data(task), "running": task.id in active} for task in tasks]}
     if name == "tasks.schedule":
         title, schedule = fields.pop("name"), fields.pop("schedule")
         applications = fields.pop("applications", None)
-        task = jobs.create_task(cfg, title, schedule, task_execution(cfg, fields, profile), applications=applications)
-        return task_detail(cfg, task) if applications else task_data(task)
+        task = jobs.create_task(cfg, title, schedule, task_execution(cfg, fields, profile),
+                                applications=applications, **own)
+        return task_detail(cfg, task) if jobs.is_agent_prompt(task) else task_data(task)
 
     task_id = fields.pop("task_id")
     try:
@@ -449,12 +459,12 @@ def scheduled_tool(name: str, args: dict, state: Path, profile: str) -> dict:
         except subprocess.TimeoutExpired as error:
             raise ValueError("Run status unknown. Check tasks.list and results.list before retrying.") from error
         return {"task_id": task_id, "action": action, "run_id": run_id}
-    if name != "tasks.update" or not fields:
+    if name != "tasks.update" or not (fields or own):
         raise ValueError("Supply fields to update.")
     changes = {key: fields.pop(key) for key in ("name", "schedule", "applications") if key in fields}
     if fields:
         changes["prompt"] = task_execution(cfg, fields, profile, task_data(task, detail=True))
-    return task_detail(cfg, jobs.change_task(cfg, task_id, **changes))
+    return task_detail(cfg, jobs.change_task(cfg, task_id, **own, **changes))
 
 
 def result(data: dict, *, error: bool = False) -> types.CallToolResult:

@@ -14,6 +14,19 @@
       {% endif %}
     </form>
     <iframe class="browser-viewer" {% if workspace_relay %}data-viewer-url="{{ target }}"{% else %}src="{{ target }}"{% endif %} title="TabBraid browser"></iframe>
+  {% elif share and share.login and not share.login_ended %}
+    <p>A scheduled task is waiting for you.</p>
+    <p class="note">{{ share.instructions }}</p>
+    {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+    {% if confirm %}<p role="alert">{{ confirm }} Saved sign-ins are kept. Anything typed but not submitted is lost.</p>{% endif %}
+    <form class="toolbar" method="post" action="{{ share.url }}/reopen">
+      {% if confirm %}<input type="hidden" name="replace" value="true">{% endif %}
+      <button>{{ "Close that page and continue" if confirm else "Open the task's browser" }}</button>
+      {% if confirm %}<a href="/browser">Keep that page</a>{% endif %}
+    </form>
+  {% elif share and share.login %}
+    <p>This browser step has ended.</p>
+    <a href="/schedule/notifications">Notifications</a>
   {% elif share %}
     <p>The assistant has control. Return to Chat to continue, or reopen the page.</p>
     {% if error %}<p role="alert">{{ error }}</p>{% endif %}

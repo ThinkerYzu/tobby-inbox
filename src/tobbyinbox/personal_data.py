@@ -11,6 +11,7 @@ from ai_crontab import config, core
 from tobbyinbox.agent_database import database_path
 from tobbyinbox.browser import profile_path, state_path
 from tobbyinbox.library import Library
+from tobbyinbox.scheduling import own_profile_paths
 from tobbyinbox.scripts import ScriptRegistry
 
 
@@ -60,6 +61,7 @@ def reset_personal_data() -> None:
         ))
 
         cfg = None
+        task_profiles = []
         if scheduler.is_dir():
             cfg = config.load(scheduler)
             stack.enter_context(_lease(
@@ -72,6 +74,13 @@ def reset_personal_data() -> None:
             store.conn.execute("BEGIN IMMEDIATE")
             if store.active_runs():
                 raise ValueError("Wait for the current scheduled runs to finish and retry.")
+            task_profiles = [path for path in own_profile_paths(cfg).values() if path.exists()]
+            for path in task_profiles:
+                if path.is_symlink():
+                    raise ValueError(f"Cannot reset a directory linked outside its normal location: {path}")
+                stack.enter_context(_lease(
+                    path / lock_name, fcntl.LOCK_EX, "A scheduled task's browser is in use. Close it and retry.",
+                ))
 
         scripts = state / "scripts.sqlite3"
         if scripts.is_symlink():
@@ -101,4 +110,6 @@ def reset_personal_data() -> None:
             store.conn.commit()
             if cfg.tasks_dir.exists():
                 shutil.rmtree(cfg.tasks_dir)
+            for path in task_profiles:
+                shutil.rmtree(path)
             _remove_database(scheduler / "results.sqlite3")

@@ -9,7 +9,7 @@ import pytest
 from r2d2box import SubmitRejected
 
 from tobbyinbox.app import app, chat_config, chat_prompt, viewer
-from tobbyinbox.viewer import ViewerSession
+from tobbyinbox.viewer import ProfileBusy, SharedViewer, ViewerSession
 
 APP_ORIGIN = "http://app.example.test"
 VIEWER_ORIGIN = "http://viewer.example.test"
@@ -315,11 +315,12 @@ asyncio.run(login())
         run_id = await asyncio.to_thread(jobs.run_now, cfg, task.id)
         with core.open_store(cfg) as store:
             for _ in range(100):
-                if viewer.shared:
+                if viewer.logins:
                     break
                 await asyncio.sleep(0.1)
-            share = viewer.shared
-            assert share, store.get_run(run_id)
+            assert viewer.logins, store.get_run(run_id)
+            share, = viewer.logins
+            assert viewer.shared is None and not share.uses_main
             assert share.timeout is None
             from tobbyinbox.browser_mcp import TASK_TOOLS, app_call
 
@@ -333,6 +334,11 @@ asyncio.run(login())
             assert "Waiting for you" in (await client.get("/schedule")).text
             note = await client.get(f"/schedule/notifications/{share.note_id}")
             assert share.url in note.text
+            page = await client.get(share.url)
+            assert "Open the task&#39;s browser" in page.text or "Open the task's browser" in page.text
+            assert "TabBraid browser" not in page.text and viewer.shared is None
+            opened = await client.post(share.url + "/reopen", headers={"Origin": APP_ORIGIN})
+            assert opened.status_code == 303 and viewer.shared is share
             page = await client.get(share.url)
             assert "Skip this run" in page.text and "Cancel schedule" in page.text
             assert "token=upstream" not in page.text
@@ -387,14 +393,16 @@ async def test_scheduled_login_keeps_tabbraid_runtime(origins, upstream, tmp_pat
             args = {"runtime_id": opened.structured_content["runtime_id"],
                     "instructions": "Complete the verification on this page."}
             wrong = await client.call_tool("browser.share", dict(args, runtime_id="wrong"))
-            assert wrong.is_error and not viewer.shared
+            assert wrong.is_error and not viewer.logins
             pending = asyncio.create_task(client.call_tool("browser.share", args))
             for _ in range(50):
-                if viewer.shared or pending.done():
+                if viewer.logins or pending.done():
                     break
                 await asyncio.sleep(0.1)
-            assert viewer.shared and not pending.done()
-            share = viewer.shared
+            assert viewer.logins and not pending.done()
+            share, = viewer.logins
+            await viewer.open_login(share)
+            assert viewer.shared is share
             assert share.instructions == args["instructions"]
             share.login_done = True
             share.login.unlink()
@@ -402,3 +410,106 @@ async def test_scheduled_login_keeps_tabbraid_runtime(origins, upstream, tmp_pat
             assert not (await pending).is_error
             listing = await client.call_tool("runtime.list", {})
             assert opened.structured_content["runtime_id"] in str(listing.structured_content)
+
+
+def pending_login(tmp_path, name="login", *, uses_main=False):
+    """Register a scheduled page that waits for the owner, as register_login leaves it."""
+    share = SharedViewer(name, f"Sign in for {name}.", "http://127.0.0.1:9", "upstream",
+                         login=tmp_path / name, task_id=name, note_id=1, uses_main=uses_main)
+    viewer.shares[name] = share
+    return share
+
+
+@pytest.fixture
+def owner(origins, monkeypatch):
+    monkeypatch.setattr(viewer, "shares", {})
+    monkeypatch.setattr(viewer, "shared", None)
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=APP_ORIGIN,
+                             auth=("tobbyinbox", "test-token"), headers={"Origin": APP_ORIGIN})
+
+
+@pytest.mark.anyio
+async def test_scheduled_page_replaces_the_browser_tab_after_confirmation(owner, upstream, tmp_path, monkeypatch):
+    share = pending_login(tmp_path)
+    standalone = viewer.current
+    closed = []
+
+    async def close():
+        closed.append(viewer._session)
+        viewer._session = None
+
+    monkeypatch.setattr(viewer, "close", close)
+    async with owner as client:
+        # The open page stays until the owner confirms.
+        tab = await client.get("/browser")
+        assert "Close browser" in tab.text and share.url in tab.text
+        asked = await client.post(share.url + "/reopen")
+        assert asked.status_code == 200 and "closes the page you have open" in asked.text
+        assert 'name="replace" value="true"' in asked.text
+        assert not closed and viewer.current is standalone and viewer.shared is None
+        denied = await client.post(share.url + "/reopen", data={"replace": "true"}, headers={"Origin": VIEWER_ORIGIN})
+        assert denied.status_code == 403 and not closed
+
+        opened = await client.post(share.url + "/reopen", data={"replace": "true"})
+        assert opened.status_code == 303 and closed == [standalone] and viewer.shared is share
+        assert "Skip this run" in (await client.get("/browser")).text
+        # Opening it again changes nothing.
+        session = share.session
+        assert (await client.post(share.url + "/reopen")).status_code == 303 and share.session is session
+
+
+@pytest.mark.anyio
+async def test_scheduled_page_only_detaches_another_shared_page(owner, tmp_path, monkeypatch):
+    monkeypatch.setattr(viewer, "_session", None)
+    chat_page = SharedViewer("chat", "Check the form.", "http://127.0.0.1:9", "upstream")
+    viewer.shares["chat"] = chat_page
+    viewer.reopen_share(chat_page)
+    first, second = pending_login(tmp_path, "first"), pending_login(tmp_path, "second")
+    async with owner as client:
+        old = chat_page.session
+        assert (await client.post(first.url + "/reopen")).status_code == 303
+        assert viewer.shared is first and old.closed.is_set() and chat_page.session is None and chat_page.timeout is None
+        # The other scheduled page goes back to waiting and can be opened again.
+        stale = first.session.relay_token
+        assert (await client.post(second.url + "/reopen")).status_code == 303
+        assert viewer.shared is second and viewer.logins == [first, second]
+        late = await client.post(first.url + "/done", data={"lease": stale})
+        assert late.headers["Location"] == first.url and not first.login_ended
+        done = await client.post(second.url + "/done", data={"lease": second.session.relay_token})
+        assert done.headers["Location"] == "/schedule/notifications" and second.login_done
+        assert "This browser step has ended." in (await client.get(second.url)).text
+        assert (await client.post(second.url + "/reopen")).status_code == 409
+        assert (await client.post(first.url + "/reopen")).status_code == 303 and viewer.shared is first
+        viewer.finish_share(first)
+        # Chat's page is still there to reopen.
+        assert (await client.post(chat_page.url + "/reopen")).status_code == 303 and viewer.shared is chat_page
+        viewer.finish_share(chat_page)
+
+
+@pytest.mark.anyio
+async def test_run_that_ends_while_the_browser_closes_is_not_opened(owner, upstream, tmp_path, monkeypatch):
+    share = pending_login(tmp_path)
+
+    async def close():
+        viewer._session = None
+        viewer.shares.pop(share.id)
+
+    monkeypatch.setattr(viewer, "close", close)
+    with pytest.raises(ProfileBusy, match="ended"):
+        await viewer.open_login(share, replace=True)
+    assert viewer.shared is None and share.session is None
+
+
+@pytest.mark.anyio
+async def test_chat_works_while_a_task_with_its_own_profile_waits(owner, tmp_path, monkeypatch):
+    monkeypatch.setattr(viewer, "_session", None)
+    share = pending_login(tmp_path)
+    assert not viewer.holds_main
+    await viewer.open_login(share)
+    assert viewer.reserved and not viewer.holds_main
+    share.uses_main = True
+    assert viewer.holds_main
+    viewer.finish_share(share)
+    assert viewer.holds_main
+    with pytest.raises(SubmitRejected, match="shared browser step"):
+        await chat_prompt("inbox", "main", "Continue.", None)

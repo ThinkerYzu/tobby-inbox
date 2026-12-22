@@ -24,7 +24,9 @@ from mcp import Client, StdioServerParameters
 
 from tobbyinbox import scheduling as jobs
 from tobbyinbox.application_runtime import ApplicationRuntime
+from tobbyinbox.browser import profile_path
 from tobbyinbox.browser_mcp import APPLICATION_TOOLS, ChatBrowser, app_call, scheduled_tool
+from tobbyinbox.scheduled_run import workspace_server
 from tobbyinbox.scripts import ScriptRegistry
 from tobbyinbox.viewer import ViewerManager
 
@@ -292,20 +294,39 @@ async def check_scheduled(package, certs, work, _, python):
         assert ("/wait", "") in granted.requests
         sharing = asyncio.create_task(client.call_tool("browser.share", {
             "runtime_id": page, "instructions": "Sign in."}))
-        while not viewers.shared:
+        while not viewers.logins:
             assert not sharing.done(), sharing.result()
             await asyncio.sleep(.1)
         # The page signs in by itself once the stand-in owner agrees.
         granted.owner_ready = True
         while not granted.signed_in:
             await asyncio.sleep(.1)
-        share = viewers.shared
+        share, = viewers.logins
+        await viewers.open_login(share)
         share.login_done = True
         share.login.unlink()
         viewers.finish_share(share)
         assert not (await sharing).is_error
         reply = await run(client, signed, "after browser.share:")
         assert reply["summary"] == dict(who="signed-in", contact="blocked"), reply
+        await open_page(client, origin + "/")
+        assert granted.requests[-1] == ("/", "sid=saved")
+    # Chat keeps Main open while the task browses and signs in on its own profile.
+    main = work / "profiles" / profile_path().name
+    own = Path(workspace_server(work, task)["args"][3])
+    assert own != main
+    chat = ChatBrowser(StdioServerParameters(command=launcher, args=["--mcp-stdio", "--profile", str(main)]))
+    async with aclosing(chat), server(task, own) as client:
+        chat_page = await open_page(chat, origin + "/login")
+        page = await open_page(client, origin + "/")
+        assert granted.requests[-1] == ("/", "")
+        page = await open_page(client, origin + "/login", page)
+        page = await open_page(client, origin + "/", page)
+        reply = await run(client, signed, "own profile beside Chat:")
+        assert reply["summary"] == dict(who="signed-in", contact="blocked"), reply
+        assert not (await chat.call_tool("page.info", {"runtime_id": chat_page})).is_error
+    # The sign-in is still there in the next run.
+    async with server(task, own) as client:
         await open_page(client, origin + "/")
         assert granted.requests[-1] == ("/", "sid=saved")
     print("PASS scheduled")

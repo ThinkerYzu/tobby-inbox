@@ -1,7 +1,7 @@
 """Owner interface for tasks, results, and scheduler notifications."""
 
 import json
-from typing import Annotated
+from typing import Annotated, Literal
 
 from ai_crontab import core, model
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -24,6 +24,7 @@ class TaskForm(BaseModel):
     url: str = ""
     arguments: str = "{}"
     notify: bool = False
+    browser_profile: Literal["", "own", "main"] = ""
 
     @field_validator("revision", mode="before")
     @classmethod
@@ -31,14 +32,20 @@ class TaskForm(BaseModel):
         return None if revision == "" else revision
 
     @classmethod
-    def from_task(cls, task: model.Task) -> "TaskForm":
+    def from_task(cls, task: model.Task, *, own_profile: bool) -> "TaskForm":
         job = jobs.BrowserJob.decode(task.prompt)
         if job:
             return cls(
                 name=task.name, schedule=task.schedule, script=job.name, revision=job.revision,
                 url=job.url, arguments=json.dumps(job.arguments), notify=job.notify,
             )
-        return cls(name=task.name, schedule=task.schedule, prompt=task.prompt)
+        return cls(name=task.name, schedule=task.schedule, prompt=task.prompt,
+                   browser_profile="own" if own_profile else "main")
+
+    @property
+    def own_profile(self) -> bool | None:
+        """The submitted browser choice, or None when the form has none or runs a browser script."""
+        return None if self.script or not self.browser_profile else self.browser_profile == "own"
 
     def execution(self, cfg) -> str:
         inputs = json.loads(self.arguments) if self.script else None
@@ -84,6 +91,7 @@ def editor(request: Request, cfg, fields: TaskForm, *, task_id=None, error=None)
     return render(
         request, cfg, "edit", fields=fields, task_id=task_id, error=error,
         scripts=registry.list(), applications=applications,
+        own_profile=task_id in jobs.own_profile_paths(cfg),
     )
 
 
@@ -101,9 +109,8 @@ def schedule_router(require_owner, viewer=None) -> APIRouter:
     def tasks(request: Request):
         cfg = jobs.scheduler_config()
         tasks, running = jobs.task_overview(cfg)
-        share = viewer.shared if viewer else None
-        return render(request, cfg, "tasks", tasks=tasks, running=running,
-                      waiting=share if share and share.login else None)
+        waiting = {share.task_id: share.url for share in viewer.logins} if viewer else {}
+        return render(request, cfg, "tasks", tasks=tasks, running=running, waiting=waiting)
 
     @router.get("/counts")
     def counts():
@@ -121,7 +128,8 @@ def schedule_router(require_owner, viewer=None) -> APIRouter:
     def add_task(request: Request, fields: Annotated[TaskForm, Form()]):
         cfg = jobs.scheduler_config()
         try:
-            jobs.create_task(cfg, fields.name, fields.schedule, fields.execution(cfg))
+            jobs.create_task(cfg, fields.name, fields.schedule, fields.execution(cfg),
+                             own_profile=fields.own_profile)
         except ValueError as error:
             return editor(request, cfg, fields, error=str(error))
         return RedirectResponse("/schedule", status_code=303)
@@ -130,14 +138,16 @@ def schedule_router(require_owner, viewer=None) -> APIRouter:
     def edit_task(request: Request, task_id: str):
         cfg = jobs.scheduler_config()
         task = task_or_404(cfg, task_id)
-        return editor(request, cfg, TaskForm.from_task(task), task_id=task.id)
+        own = task.id in jobs.own_profile_paths(cfg)
+        return editor(request, cfg, TaskForm.from_task(task, own_profile=own), task_id=task.id)
 
     @router.post("/tasks/{task_id}", dependencies=[Depends(same_origin)])
     def save_task(request: Request, task_id: str, fields: Annotated[TaskForm, Form()]):
         cfg = jobs.scheduler_config()
         task = task_or_404(cfg, task_id)
         try:
-            jobs.change_task(cfg, task.id, name=fields.name, schedule=fields.schedule, prompt=fields.execution(cfg))
+            jobs.change_task(cfg, task.id, name=fields.name, schedule=fields.schedule, prompt=fields.execution(cfg),
+                             own_profile=fields.own_profile)
         except ValueError as error:
             return editor(request, cfg, fields, task_id=task.id, error=str(error))
         return RedirectResponse("/schedule", status_code=303)
@@ -184,8 +194,7 @@ def schedule_router(require_owner, viewer=None) -> APIRouter:
         note = jobs.get_notification(cfg, note_id)
         if note is None:
             raise HTTPException(404, "Notification not found.")
-        share = viewer.shared if viewer else None
-        login = share.url if share and share.note_id == note_id else None
+        login = next((share.url for share in viewer.logins if share.note_id == note_id), None) if viewer else None
         return render(request, cfg, "notification", note=note, login=login)
 
     @router.post("/notifications/{note_id}/open", dependencies=[Depends(same_origin)])

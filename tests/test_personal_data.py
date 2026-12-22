@@ -48,6 +48,9 @@ async def test_reset_command_clears_personal_data_and_preserves_settings(tmp_pat
     todo = todos.create("An existing to-do")
     todos.add_progress(todo.id, "Existing note", author="user")
     cfg, task, run_id = add_scheduled_run(tmp_path, complete=True)
+    task_profile = scheduling.own_profile_paths(cfg)[task.id]
+    task_profile.mkdir()
+    (task_profile / "cookies.sqlite").write_text("test cookie")
     transcript = cfg.transcript_path(task.id, run_id)
     transcript.parent.mkdir(parents=True, exist_ok=True)
     transcript.write_text("Existing result log.")
@@ -67,6 +70,7 @@ async def test_reset_command_clears_personal_data_and_preserves_settings(tmp_pat
                                    operation_counts={}, acknowledged_writes={})
     launcher.main()
     launcher.main()  # Repeating the command is safe.
+    assert not task_profile.exists()
     assert (profile / ".viewer.lock").stat().st_ino == inode
     assert sorted(path.name for path in profile.iterdir()) == [".viewer.lock"]
     assert library.read(USER_PROFILE).body.count("Unanswered.") == len(PROFILE_QUESTIONS)

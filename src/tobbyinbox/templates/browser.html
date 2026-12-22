@@ -3,6 +3,9 @@
 {% block title %}Browser · TobbyInbox{% endblock %}
 {% block content %}
   <h1>Browser</h1>
+  {% for share in logins %}
+    <p class="note">A scheduled task is waiting for you. <a href="{{ share.url }}">See what it needs</a></p>
+  {% endfor %}
   {% if target %}
     <form class="toolbar" method="post" action="/browser/finish">
       <button>Close browser</button>

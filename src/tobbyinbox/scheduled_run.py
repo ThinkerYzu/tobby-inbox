@@ -21,7 +21,7 @@ from tobbyinbox.browser import (
     codex_args, opencode_args, profile_path, tabbraid_command, write_opencode_config,
 )
 
-from tobbyinbox.scheduling import APPLICATION_JOB_PREFIX, ApplicationJob, BrowserJob, control_task
+from tobbyinbox.scheduling import APPLICATION_JOB_PREFIX, ApplicationJob, BrowserJob, control_task, own_profile_paths
 from tobbyinbox.application_runtime import ApplicationRuntime, RuntimeFailure
 from tobbyinbox.application_browser import POLICY_HELP
 from tobbyinbox.application_tools import application_call, restricted_browser
@@ -99,13 +99,20 @@ RUN_INSTRUCTIONS = (
 
 
 def workspace_server(state: Path, task_id: str) -> dict:
-    command = shutil.which(tabbraid_command(), path=config.load(state / "scheduler").run_path)
+    """Describe the MCP server for one run, with the task's own browser profile or Main."""
+    cfg = config.load(state / "scheduler")
+    command = shutil.which(tabbraid_command(), path=cfg.run_path)
+    profile = own_profile_paths(cfg).get(task_id)
+    if profile is None:
+        profile = state / "profiles" / profile_path().name
+    else:
+        profile.mkdir(mode=0o700, parents=True, exist_ok=True)
     login = []
     if "TOBBY_LOGIN_RUN" in os.environ:
         login = [os.environ["TOBBY_LOGIN_SOCKET"], os.environ["TOBBY_LOGIN_RUN"]]
     return {"command": sys.executable, "args": [
         "-m", "tobbyinbox.scheduled_mcp", str(state),
-        str(state / "profiles" / profile_path().name), command or "",
+        str(profile), command or "",
         *login, "--task-id", task_id,
     ]}
 

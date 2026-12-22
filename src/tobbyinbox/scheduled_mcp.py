@@ -1,4 +1,4 @@
-"""Application tools for unattended runs, with lazy access to the Main profile."""
+"""Application tools for unattended runs, with lazy access to the task's browser profile."""
 
 import argparse
 import asyncio
@@ -56,7 +56,7 @@ async def discover(command):
 
 
 class RunBrowser:
-    """TabBraid on Main for the agent. It starts on first use, so other work never waits for the profile.
+    """TabBraid on the task's profile for the agent. It starts on first use, so other work never waits for the profile.
 
     After aclose() or a failed start, the next call starts it again.
     """
@@ -168,7 +168,7 @@ async def serve(state: Path, profile: Path, command: str, socket=None, run_id=No
 
     server = Server(
         "TobbyInbox scheduled tools", on_list_tools=list_tools, on_call_tool=call_tool,
-        instructions="TabBraid is unavailable." if not upstream else "Use Main for authorized browsing.",
+        instructions="TabBraid is unavailable." if not upstream else "Use the browser tools for authorized browsing.",
     )
     try:
         async with stdio_server() as streams:

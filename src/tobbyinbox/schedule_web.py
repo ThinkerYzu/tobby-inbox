@@ -10,7 +10,7 @@ from pydantic import BaseModel, field_validator
 
 from tobbyinbox import scheduling as jobs
 from tobbyinbox.browser import profile_path
-from tobbyinbox.scripts import ScriptRegistry
+from tobbyinbox.scripts import ScriptError, ScriptRegistry
 from tobbyinbox.web_access import same_origin
 from tobbyinbox.web_ui import render_workspace
 
@@ -61,11 +61,29 @@ def render(request: Request, cfg, section: str, **context):
     )
 
 
+def declared_permissions(registry: ScriptRegistry, entry: dict) -> list[str]:
+    """Describe the most a run of this application revision can be granted.
+
+    Returns one line per declared permission, or an empty list when the revision
+    is not in the registry.
+    """
+    try:
+        permissions = registry.get_application(entry["name"], entry["revision"])["permissions"]
+    except ScriptError:
+        return []
+    return [method if value is True else f"{method}: {', '.join(value)}"
+            for method, value in sorted(permissions.items()) if value]
+
+
 def editor(request: Request, cfg, fields: TaskForm, *, task_id=None, error=None):
     registry = ScriptRegistry(cfg.root.parent / "scripts.sqlite3")
+    applications = None
+    if task_id and jobs.is_agent_prompt(jobs.get_task(cfg, task_id)):
+        applications = [{**entry, "declared": declared_permissions(registry, entry)}
+                        for entry in jobs.permission_sites(cfg, task_id)]
     return render(
         request, cfg, "edit", fields=fields, task_id=task_id, error=error,
-        scripts=registry.list(), applications=jobs.permission_sites(cfg, task_id) if task_id else [],
+        scripts=registry.list(), applications=applications,
     )
 
 

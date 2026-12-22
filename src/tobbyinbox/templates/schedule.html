@@ -25,11 +25,16 @@
       <label>Schedule <input name="schedule" value="{{ fields.schedule }}" placeholder="0 9 * * * or 2027-01-10T09:00:00Z" required></label>
       <fieldset><legend>Agent prompt</legend>
         <label>Request <textarea name="prompt">{{ fields.prompt }}</textarea></label>
-        {% if applications %}
+        {% if applications is not none %}
           <p>Applications that may use your saved sign-in. Ask in Chat to change this list.</p>
-          <ul>{% for entry in applications %}
-            <li>{{ entry.name }} revision {{ entry.revision }} · {{ entry["browser.authenticated"] | join(", ") }} · {{ entry.site }}</li>
+          {% if applications %}<ul>{% for entry in applications %}
+            <li>{{ entry.name }} revision {{ entry.revision }} · {{ entry["browser.authenticated"] | join(", ") }} · {{ entry.site }}
+              {% if entry.declared %}<br>The agent can grant a run at most:
+              <ul>{% for line in entry.declared %}<li>{{ line }}</li>{% endfor %}</ul>
+              {% else %}<br>Declared permissions unavailable.{% endif %}
+            </li>
           {% endfor %}</ul>
+          {% else %}<p>None.</p>{% endif %}
         {% endif %}
       </fieldset>
       <fieldset><legend>Or run a saved browser script</legend>

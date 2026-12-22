@@ -171,6 +171,46 @@ async def test_edit_page_shows_and_keeps_the_permission(tasks, monkeypatch):
     assert detail["prompt"] == "Import all." and detail["applications"] == [SHOWN]
 
 
+@pytest.mark.anyio
+async def test_edit_page_shows_declared_permissions(tasks, tmp_path, monkeypatch):
+    monkeypatch.setenv("TOBBYINBOX_ACCESS_TOKEN", "test-token")
+    # Saving a script task only checks that the browser command exists.
+    monkeypatch.setenv("TOBBYINBOX_TABBRAID", sys.executable)
+    registry = ScriptRegistry(tmp_path / "scripts.sqlite3")
+    registry.save_application(
+        "books", source="async () => ({})", description="Import", sdk_version=1,
+        dependencies=registry.get_application("orders-import")["dependencies"],
+        permissions={"browser.run": ["orders"], "browser.authenticated": ["orders"], "db.batch": True,
+                     "db.query": False, "library.write": ["notes/a.md", "notes/b.md"]},
+        input_schema={}, output_schema={})
+    prompt = dict(schedule="0 9 * * *", prompt="Import.")
+    books = tasks("schedule", name="Books", applications=[{**ENTRY, "name": "books"}], **prompt)
+    plain = tasks("schedule", name="Plain", **prompt)
+    script = tasks("schedule", name="Script", schedule="0 9 * * *", script="orders-import-orders",
+                   url=SHOP + "/", arguments={})
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver",
+                                 auth=("tobbyinbox", "test-token")) as client:
+        async def page(task):
+            reply = await client.get(f"/schedule/tasks/{task['id']}")
+            assert reply.status_code == 200
+            return reply.text
+
+        shown = await page(books)
+        for line in ("browser.authenticated: orders", "browser.run: orders", "db.batch",
+                     "library.write: notes/a.md, notes/b.md"):
+            assert f"<li>{line}</li>" in shown
+        assert "db.query" not in shown and "None." not in shown
+        empty = await page(plain)
+        assert "saved sign-in" in empty and "None." in empty
+        assert "saved sign-in" not in await page(script)
+
+        with closing(sqlite3.connect(tmp_path / "scripts.sqlite3")) as db, db:
+            for table in ("application_grants", "application_schemas", "applications"):
+                db.execute(f"DELETE FROM {table} WHERE name = 'books'")
+        missing = await page(books)
+        assert "Declared permissions unavailable." in missing
+
+
 def previous_release(state, site):
     """Load the stores written by source b84a422: three schedules, two results and one read marker."""
     source = Path(__file__).parent / "fixtures" / "schedules-b84a422"

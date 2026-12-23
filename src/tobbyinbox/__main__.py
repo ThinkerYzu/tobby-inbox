@@ -8,6 +8,7 @@ from ipaddress import IPv4Address
 import os
 import socket
 import sqlite3
+import sys
 
 import uvicorn
 
@@ -72,6 +73,15 @@ def add_server_arguments(parser: argparse.ArgumentParser) -> None:
         "--max-concurrent-runs", type=run_limit, metavar="N",
         help="Save the maximum number of concurrent automatic runs (default 1) and exit.",
     )
+    maintenance.add_argument(
+        "--new-holder-secret", action="store_true",
+        help="Create the secret a Secret Holder needs to connect, replacing any earlier one, print it and exit",
+    )
+    parser.add_argument(
+        "--holder-host", type=IPv4Address,
+        help="IPv4 address to bind the Secret Holder port. The connection is not encrypted (default: 127.0.0.1)",
+    )
+    parser.add_argument("--holder-port", type=int, help="Secret Holder port (prefers 8082 when omitted)")
     parser.add_argument(
         "--form-expiry-minutes", type=positive_minutes, metavar="N",
         help="Expire an agent's form request that no Secret Holder has taken after N minutes (default: never)",
@@ -93,6 +103,23 @@ def handle_maintenance(parser: argparse.ArgumentParser, args: argparse.Namespace
         except (OSError, ValueError) as error:
             parser.exit(1, f"Could not save the scheduler limit: {error}\n")
         print(f"Maximum concurrent scheduled runs: {cfg.max_concurrent_runs}")
+        return True
+    if args.new_holder_secret:
+        if find_spec("tobbyinbox.holder_link") is None:
+            parser.error("A Secret Holder requires a newer TobbyInbox build.")
+        from tobbyinbox.browser import state_path
+        from tobbyinbox.holder_link import create_secret, secret_path
+        from tobbyinbox.personal_data import state_lease
+
+        try:
+            with state_lease(state_path()):
+                first = not secret_path(state_path()).exists()
+                print(create_secret(state_path()))
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"Could not create the Secret Holder's secret: {error}\n")
+        print("Copy this secret to your Secret Holder. It is not shown again.", file=sys.stderr)
+        if first:
+            print("If TobbyInbox is running, restart it to open the Secret Holder port.", file=sys.stderr)
         return True
     if args.backup_library or args.backup_database:
         if find_spec("tobbyinbox.backup") is None:
@@ -133,9 +160,18 @@ def listen(port: int, host: str = LOOPBACK) -> socket.socket:
 
 
 def serve(parser: argparse.ArgumentParser, args: argparse.Namespace, *, generated_token: str | None = None) -> None:
-    explicit = [port for port in (args.port, args.viewer_port) if port is not None]
+    explicit = [port for port in (args.port, args.viewer_port, args.holder_port) if port is not None]
     if len(set(explicit)) != len(explicit) or not all(0 < port < 65536 for port in explicit):
         parser.error("Choose distinct ports between 1 and 65535.")
+
+    if args.holder_host is not None or args.holder_port is not None:
+        if find_spec("tobbyinbox.holder_link") is None:
+            parser.error("A Secret Holder requires a newer TobbyInbox build.")
+        from tobbyinbox.browser import state_path
+        from tobbyinbox.holder_link import secret_path
+
+        if not secret_path(state_path()).exists():
+            parser.error("Create the Secret Holder's secret with --new-holder-secret first.")
 
     if args.advertise_host is not None and args.advertise_host.is_unspecified:
         parser.error("--advertise-host must be a reachable IPv4 address. Use the server's private IP.")
@@ -171,6 +207,10 @@ def serve(parser: argparse.ArgumentParser, args: argparse.Namespace, *, generate
             os.environ["TOBBYINBOX_SCHEDULER"] = args.scheduler
         if args.form_expiry_minutes is not None:
             os.environ["TOBBYINBOX_FORM_EXPIRY_MINUTES"] = str(args.form_expiry_minutes)
+        if args.holder_host is not None:
+            os.environ["TOBBYINBOX_HOLDER_HOST"] = str(args.holder_host)
+        if args.holder_port is not None:
+            os.environ["TOBBYINBOX_HOLDER_PORT"] = str(args.holder_port)
         config = uvicorn.Config(
             "tobbyinbox.app:app", host=host, port=app_port,
             ws="websockets-sansio", proxy_headers=not infer_host, access_log=False, log_level="warning",

@@ -95,7 +95,7 @@ After the first launch of a source build, run `flatpak run io.github.ThinkerYzu.
 
 ### Reset personal data
 
-Close TobbyInbox and let scheduled runs finish. This command clears the shared TabBraid profile and website sign-ins, restores the blank user questionnaire, and deletes the live agent database, TobbyInbox conversations, to-dos, scheduled tasks, run results, and notifications. It preserves manual backups, agent configuration and sign-in, scheduler settings, saved browser scripts, and other library documents. Agent-native logs follow their own retention settings.
+Close TobbyInbox and let scheduled runs finish. This command clears the shared TabBraid profile and website sign-ins, restores the blank user questionnaire, and deletes the live agent database, TobbyInbox conversations, to-dos, scheduled tasks, run results, and notifications. It preserves manual backups, agent configuration and sign-in, the Secret Holder's shared secret, scheduler settings, saved browser scripts, and other library documents. Agent-native logs follow their own retention settings.
 
 ```sh
 flatpak run io.github.ThinkerYzu.TobbyInbox --reset-personal-data

@@ -20,6 +20,7 @@ from tobbyinbox.browser import agent_config, state_path
 from tobbyinbox.chat_sessions import (
     CHAT_OPENING_PROMPT, CHAT_TOPIC, MAIN_SESSION, SESSION_COOKIE, ChatHost, ChatTranscriptStore,
 )
+from tobbyinbox.holder_link import holder_lifespan
 from tobbyinbox.library_web import library_router
 from tobbyinbox.mailbox import configured_expiry
 from tobbyinbox.agent_database import initialize_database
@@ -89,7 +90,10 @@ async def lifespan(application: FastAPI):
     viewer.requests.expiry_seconds = configured_expiry()
     with state_lease(state_path()):
         initialize_database(state_path())
-        async with viewer.accept_shares(), chat.lifespan(application), scheduler_lifespan():
+        async with (
+            viewer.accept_shares(), chat.lifespan(application), scheduler_lifespan(),
+            holder_lifespan(viewer.requests, state_path()),
+        ):
             try:
                 yield
             finally:

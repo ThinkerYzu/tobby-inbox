@@ -15,6 +15,7 @@ HOLDER_OUTCOMES = ("done", "refused", "failed")
 AGENT_PROFILE, TEMPORARY_PROFILE = "agent", "temporary"
 
 WAIT_SECONDS = 45
+RECONNECT_SECONDS = 60
 ENDED_JOBS_KEPT = 50
 MAX_URL, MAX_GOAL, MAX_DETAILS, MAX_ANSWER, MAX_MESSAGE = 2048, 1000, 4096, 2000, 2000
 # One line of JSON on the private socket. It fits every text limit above, even in 4-byte characters.
@@ -64,7 +65,7 @@ class Job:
 
 class Holder(Protocol):
     def job_changed(self, job: Job) -> None:
-        """Called for each waiting job on attach, then for each new, answered or ended job. Must not block."""
+        """Called for each open job on attach, then at every change of any job. Must not block or raise."""
 
 
 def check_request(url: str, goal: str, details: dict) -> None:
@@ -103,6 +104,7 @@ class Mailbox:
         self.jobs: dict[str, Job] = {}
         self.holder: Holder | None = None
         self.expiry_seconds: float | None = None
+        self._reconnect: asyncio.TimerHandle | None = None
 
     @property
     def open_jobs(self) -> list[Job]:
@@ -180,16 +182,35 @@ class Mailbox:
     # Holder side.
 
     def attach(self, holder: Holder) -> None:
-        """Make `holder` the one Holder and give it every waiting job."""
+        """Make `holder` the one Holder and give it every open job.
+
+        A job that is already claimed was claimed before the Holder lost its connection. It continues.
+        """
         if self.holder is not None:
             raise RequestError("Another Holder is attached.")
+        self._stop_reconnect()
         self.holder = holder
         for job in self.open_jobs:
-            if job.state == WAITING:
-                holder.job_changed(job)
+            holder.job_changed(job)
 
     def detach(self) -> None:
+        """Forget the Holder. Its claimed jobs fail unless one attaches within RECONNECT_SECONDS."""
         self.holder = None
+        self._stop_reconnect()
+        if any(job.claimed for job in self.open_jobs):
+            self._reconnect = asyncio.get_running_loop().call_later(RECONNECT_SECONDS, self.fail_claimed)
+
+    def fail_claimed(self) -> None:
+        """End every claimed job because its Holder is gone for good."""
+        self._stop_reconnect()
+        for job in self.open_jobs:
+            if job.claimed:
+                self._end(job, "failed", "The Secret Holder disconnected.")
+
+    def _stop_reconnect(self) -> None:
+        if self._reconnect is not None:
+            self._reconnect.cancel()
+            self._reconnect = None
 
     def claim(self, job_id: str, profile: str = AGENT_PROFILE) -> Job:
         """Take a waiting job. From here on another chat cannot take the browser."""

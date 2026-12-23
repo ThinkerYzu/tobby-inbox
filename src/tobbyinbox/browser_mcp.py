@@ -12,7 +12,7 @@ from pathlib import Path
 
 from ai_crontab import core, model
 from jsonschema import Draft202012Validator
-from mcp import ClientSession, StdioServerParameters, types
+from mcp import ClientSession, MCPError, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
@@ -20,6 +20,7 @@ from mcp.server.stdio import stdio_server
 from tobbyinbox import scheduling as jobs
 from tobbyinbox.application_runtime import ApplicationRuntime
 from tobbyinbox.browser_share import BrowserShare, share_tools
+from tobbyinbox.form_tools import FORM_TOOLS, FormRequests
 from tobbyinbox.personal_data import state_lease
 from tobbyinbox.library import Library, LibraryNotFound
 from tobbyinbox.scripts import ScriptRegistry, run_script
@@ -524,12 +525,16 @@ async def app_call(name, args, tools, state, registry, browser, *, share=None, p
 
 async def serve(
     command: str, profile: Path, database: Path, ready: Path | None, viewer_socket: Path | None = None,
+    chat_session: str | None = None,
 ) -> None:
     share = BrowserShare(viewer_socket) if viewer_socket else None
     tools = {**APPLICATION_TOOLS, SHARE_TOOL.name: SHARE_TOOL} if share else APPLICATION_TOOLS
+    forms = FormRequests(viewer_socket, chat_session, share.lock) if share and chat_session else None
+    if forms:
+        tools = {**tools, **FORM_TOOLS}
     registry = ScriptRegistry(database)
     child = StdioServerParameters(command=command, args=["--mcp-stdio", "--profile", str(profile)])
-    await serve_child(child, command, profile, database, ready, share, tools, registry)
+    await serve_child(child, command, profile, database, ready, share, tools, registry, forms)
 
 
 class ChatBrowser:
@@ -582,8 +587,19 @@ class ChatBrowser:
                     self.owner = None
 
 
-async def serve_child(child, command, profile, database, ready, share, tools, registry):
+async def serve_child(child, command, profile, database, ready, share, tools, registry, forms=None):
     async with aclosing(ApplicationRuntime((command,))) as runtime, aclosing(ChatBrowser(child)) as browser:
+        def browser_refusal():
+            return forms.refusal if forms else None
+
+        async def close_browser():
+            share.close()
+            share.runtime_id = share.viewer_url = None
+            await browser.aclose()
+
+        if forms:
+            forms.close_browser = close_browser
+
         async def list_tools(_context, params):
             # The Claude connection and the upstream connection can negotiate
             # different protocol versions. Forward the cursor, not the envelope.
@@ -601,9 +617,16 @@ async def serve_child(child, command, profile, database, ready, share, tools, re
         async def call_tool(_context, params):
             name = params.name
             args = dict(params.arguments or {})
+            if forms and name in FORM_TOOLS:
+                try:
+                    return result(await forms.call(name, args))
+                except ValueError as error:
+                    return result({"error": str(error)}, error=True)
             authenticated = name == "applications.run" and isinstance(args.get("grants"), dict) and args["grants"].get("browser.authenticated")
             if share and (authenticated or name not in tools or name in (SHARE_TOOL.name, "scripts.run")):
                 async with share.lock:
+                    if refusal := browser_refusal():
+                        return result({"error": refusal}, error=True)
                     if name == SHARE_TOOL.name:
                         runtime_id = args.get("runtime_id")
                         if not share.registered and isinstance(runtime_id, str) and runtime_id == share.runtime_id:
@@ -632,10 +655,14 @@ async def serve_child(child, command, profile, database, ready, share, tools, re
         async def list_resources(_context, params):
             cursor = types.PaginatedRequestParams(cursor=params.cursor) if params else None
             async with share.lock if share else nullcontext():
+                if refusal := browser_refusal():
+                    raise MCPError(types.INVALID_REQUEST, refusal)
                 return await browser.list_resources(params=cursor)
 
         async def read_resource(_context, params):
             async with share.lock if share else nullcontext():
+                if refusal := browser_refusal():
+                    raise MCPError(types.INVALID_REQUEST, refusal)
                 return await browser.read_resource(params.uri)
 
         server = Server(
@@ -652,6 +679,8 @@ async def serve_child(child, command, profile, database, ready, share, tools, re
         finally:
             if share:
                 share.close()
+            if forms:
+                forms.close()
 
 
 def main() -> None:
@@ -661,9 +690,11 @@ def main() -> None:
     parser.add_argument("--database", type=Path, required=True)
     parser.add_argument("--ready-file", type=Path)
     parser.add_argument("--viewer-socket", type=Path)
+    parser.add_argument("--chat-session", help="chat whose form requests this gateway posts")
     args = parser.parse_args()
     try:
-        asyncio.run(serve(args.tabbraid, args.profile, args.database, args.ready_file, args.viewer_socket))
+        asyncio.run(serve(args.tabbraid, args.profile, args.database, args.ready_file, args.viewer_socket,
+                          args.chat_session))
     finally:
         if args.ready_file is not None:
             args.ready_file.unlink(missing_ok=True)

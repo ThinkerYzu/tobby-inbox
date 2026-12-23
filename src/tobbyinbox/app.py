@@ -21,6 +21,7 @@ from tobbyinbox.chat_sessions import (
     CHAT_OPENING_PROMPT, CHAT_TOPIC, MAIN_SESSION, SESSION_COOKIE, ChatHost, ChatTranscriptStore,
 )
 from tobbyinbox.library_web import library_router
+from tobbyinbox.mailbox import configured_expiry
 from tobbyinbox.agent_database import initialize_database
 from tobbyinbox.personal_data import state_lease
 from tobbyinbox.schedule_web import schedule_router
@@ -38,20 +39,26 @@ auth = HTTPBasic(realm="TobbyInbox", auto_error=False)
 viewer = ViewerManager()
 
 
-def require_chat_profile() -> None:
+def require_chat_profile(session: str) -> None:
+    claimed = viewer.requests.claimed
+    if claimed and claimed.chat != session:
+        raise SubmitRejected(
+            "The browser profile is in use. Another chat's form request is being filled in. "
+            "Please wait for it to end or cancel it in Notifications."
+        )
     if viewer.holds_main:
         action = "finish the shared browser step" if viewer.shared or viewer.logins else "close the browser"
         raise SubmitRejected(f"The browser profile is in use. Please {action} before using chat.")
 
 
 def chat_config(topic: str, session: str) -> AgentConfig:
-    require_chat_profile()
+    require_chat_profile(session)
     return agent_config(topic, session, viewer_socket=viewer.share_socket if topic == CHAT_TOPIC else None)
 
 
 async def chat_prompt(topic: str, session: str, text: str, context: object) -> str:
     await viewer.wait_for_close()
-    require_chat_profile()
+    require_chat_profile(session)
     await chat.host.handoff_profile((topic, session))
     return text
 
@@ -72,13 +79,14 @@ async def chat_opening(topic: str, session: str) -> str | None:
 chat = R2D2Box(
     host=ChatHost(
         chat_config, build_prompt=chat_prompt, opening_prompt=chat_opening,
-        store=ChatTranscriptStore(state_path() / "chat"),
+        store=ChatTranscriptStore(state_path() / "chat"), requests=viewer.requests,
     )
 )
 
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
+    viewer.requests.expiry_seconds = configured_expiry()
     with state_lease(state_path()):
         initialize_database(state_path())
         async with viewer.accept_shares(), chat.lifespan(application), scheduler_lifespan():

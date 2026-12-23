@@ -34,6 +34,12 @@ def run_limit(value: str) -> int:
     return limit
 
 
+def positive_minutes(value: str) -> int:
+    if not value.isdecimal() or int(value) < 1:
+        raise argparse.ArgumentTypeError("use a whole number of minutes, at least 1")
+    return int(value)
+
+
 def add_server_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--login-id", type=login_id_argument, default=os.environ.get("TOBBYINBOX_LOGIN_ID", "tobbyinbox"),
@@ -65,6 +71,10 @@ def add_server_arguments(parser: argparse.ArgumentParser) -> None:
     maintenance.add_argument(
         "--max-concurrent-runs", type=run_limit, metavar="N",
         help="Save the maximum number of concurrent automatic runs (default 1) and exit.",
+    )
+    parser.add_argument(
+        "--form-expiry-minutes", type=positive_minutes, metavar="N",
+        help="Expire an agent's form request that no Secret Holder has taken after N minutes (default: never)",
     )
     parser.add_argument(
         "--scheduler", choices=SCHEDULER_MODES,
@@ -159,6 +169,8 @@ def serve(parser: argparse.ArgumentParser, args: argparse.Namespace, *, generate
         os.environ["TOBBYINBOX_LOGIN_ID"] = args.login_id
         if args.scheduler is not None:
             os.environ["TOBBYINBOX_SCHEDULER"] = args.scheduler
+        if args.form_expiry_minutes is not None:
+            os.environ["TOBBYINBOX_FORM_EXPIRY_MINUTES"] = str(args.form_expiry_minutes)
         config = uvicorn.Config(
             "tobbyinbox.app:app", host=host, port=app_port,
             ws="websockets-sansio", proxy_headers=not infer_host, access_log=False, log_level="warning",

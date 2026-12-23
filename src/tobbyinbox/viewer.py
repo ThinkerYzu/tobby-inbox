@@ -27,6 +27,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from tobbyinbox.browser import profile_path, tabbraid_command
+from tobbyinbox.mailbox import SOCKET_LINE_LIMIT, Mailbox, serve_gateway
 
 
 logger = logging.getLogger(__name__)
@@ -152,6 +153,7 @@ class ViewerManager:
         self.shares: dict[str, SharedViewer] = {}
         self._connections: set[asyncio.StreamWriter] = set()
         self.share_socket: Path | None = None
+        self.requests = Mailbox()
 
     @property
     def current(self) -> ViewerSession | None:
@@ -171,9 +173,11 @@ class ViewerManager:
 
     @property
     def holds_main(self) -> bool:
-        """Whether Chat must stay off the Main profile.
+        """Whether every chat must stay off the Main profile, for a page the owner has or was asked to open.
 
-        A scheduled task with its own profile leaves Main free, even while its page is open.
+        A claimed form request holds Main too, but its own chat may go on, so callers check
+        `requests.claimed` separately. A scheduled task with its own profile leaves Main free,
+        even while its page is open.
         """
         own_page = self.shared is not None and not self.shared.uses_main
         return (self._starting or self._closing is not None or (self.current is not None and not own_page)
@@ -187,7 +191,7 @@ class ViewerManager:
 
         with TemporaryDirectory(prefix="tobby-share-", dir="/tmp") as directory:
             path = Path(directory) / "viewer.sock"
-            server = await asyncio.start_unix_server(self._accept_share, path=path, limit=8192)
+            server = await asyncio.start_unix_server(self._accept_share, path=path, limit=SOCKET_LINE_LIMIT)
             async with server:
                 self.share_socket = path
                 os.environ["TOBBY_LOGIN_SOCKET"] = str(path)
@@ -208,6 +212,9 @@ class ViewerManager:
             try:
                 async with asyncio.timeout(5):
                     request = json.loads(await reader.readline())
+                if isinstance(request, dict) and isinstance(request.get("form_chat"), str):
+                    await serve_gateway(self.requests, reader, writer, request["form_chat"], self._check_form_browser)
+                    return
                 instructions = share_instructions(request)
                 upstream, token = viewer_endpoint(request["viewer_url"])
                 share = SharedViewer(secrets.token_urlsafe(24), instructions, upstream, token)
@@ -245,6 +252,11 @@ class ViewerManager:
                 self.shares.pop(share.id, None)
             self._connections.discard(writer)
             writer.close()
+
+    def _check_form_browser(self) -> None:
+        """Refuse a form request while the owner has, or is about to get, the Main profile's page."""
+        if self.holds_main:
+            raise ProfileBusy("The user has the browser. Post the request after they click Done or close it.")
 
     def register_login(self, share, run_id):
         from ai_crontab import core
@@ -289,6 +301,8 @@ class ViewerManager:
     def reopen_share(self, share: SharedViewer) -> None:
         if self.shared is share:
             return
+        if self.requests.open_jobs:
+            raise ProfileBusy("A form request is using this page. Try again when it ends, or cancel it in Notifications.")
         if share.agent_busy:
             raise ProfileBusy("The assistant is using this page. Try again when its browser action finishes.")
         if self.reserved:
@@ -361,6 +375,8 @@ class ViewerManager:
         async with self._lock:
             if self.current:
                 raise ProfileBusy("The browser is already open.")
+            if self.requests.claimed:
+                raise ProfileBusy("A form request is being filled in. Wait for it to end or cancel it in Notifications.")
             self._starting = True
             process = None
             try:

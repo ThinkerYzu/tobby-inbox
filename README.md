@@ -147,6 +147,14 @@ Ask the assistant to share its current page when you need to do a step yourself.
 
 TobbyInbox allows one active handoff at a time. After you click **Done**, the assistant can share that page again or open and share another page. Each handoff lasts up to 15 minutes. The link expires when the shared runtime closes or disconnects.
 
+### Form requests
+
+The assistant can post a request to have a sign-in or a form completed by a Secret Holder, a separate program that knows your passwords and personal details. This release has no way to connect one yet, so a request only waits. The tools are `form.request`, `form.wait`, `form.answer` and `form.cancel`.
+
+While a request is open, the assistant cannot use its browser. The request is listed at the top of **Notifications**, where you can cancel it. If you continue in another chat or open a website in the **Browser** tab, a request nobody has taken is cancelled. Requests are kept in memory only and end when TobbyInbox stops.
+
+A request waits without a time limit. To set one, start TobbyInbox with `--form-expiry-minutes 15`, or set `TOBBYINBOX_FORM_EXPIRY_MINUTES=15` for an ASGI launcher.
+
 ## Reuse a browser script
 
 When a web query repeats or you tell the assistant it will recur, it checks for a matching saved script. For a new operation, the assistant can save the reusable steps after the first successful run when it already knows they will be needed again. Otherwise it looks for signs of repetition in the conversation. In another chat, it can run the same script with fresh inputs against the same site origin. The origin includes the scheme, host, and port.

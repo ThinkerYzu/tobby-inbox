@@ -6,12 +6,14 @@ import json
 import logging
 import os
 from pathlib import Path
+import time
 
 from r2d2box import (
     AgentConfig, AgentHost, AgentProxy, FileTranscriptStore, ProxyStartError, Session, SessionInfo, SubmitRejected,
 )
 
 from tobbyinbox.browser import BrowserAgentConfig
+from tobbyinbox.mailbox import Mailbox, RequestError
 
 _log = logging.getLogger(__name__)
 
@@ -103,8 +105,12 @@ class ChatTranscriptStore(FileTranscriptStore):
 class ChatHost(AgentHost):
     store: ChatTranscriptStore
 
-    def __init__(self, agent_config, *, build_prompt, store: ChatTranscriptStore, opening_prompt=None) -> None:
+    def __init__(
+        self, agent_config, *, build_prompt, store: ChatTranscriptStore, opening_prompt=None,
+        requests: Mailbox | None = None,
+    ) -> None:
         super().__init__(agent_config, build_prompt=build_prompt, store=store, opening_prompt=opening_prompt)
+        self.requests = requests or Mailbox()
         self._profile_lock = asyncio.Lock()
         self._profile_owner: Session | None = None
         # r2d2box labels each start "topic/session"; map it back without parsing.
@@ -166,10 +172,25 @@ class ChatHost(AgentHost):
             raise
         return proxy
 
+    async def evict_idle(self) -> int:
+        """Stop idle agents, except one whose chat has an open form request.
+
+        Stopping it would close the browser page the request is about. The idle time starts
+        again when the request ends, so the owner still finds the page afterwards.
+        """
+        for session in self.live_sessions(CHAT_TOPIC):
+            if self.requests.open_job(session.name):
+                session.last_active = time.monotonic()
+        return await super().evict_idle()
+
     async def handoff_profile(
         self, recipient: tuple[str, str] | None, *, preserve_current: bool = False,
     ) -> None:
-        """Yield the shared browser profile to a submitting chat or to sign-in."""
+        """Yield the shared browser profile to a submitting chat or to sign-in.
+
+        A form request of the previous chat is cancelled if it is still waiting. If a Holder
+        has claimed it, this raises SubmitRejected and the previous chat keeps the profile.
+        """
         async with self._profile_lock:
             target = None
             if recipient is not None:
@@ -186,6 +207,10 @@ class ChatHost(AgentHost):
             if owner is not None:
                 if owner.active or (preserve_current and owner.process_alive):
                     raise SubmitRejected("A chat is using the browser profile. Let its turn finish.")
+                try:
+                    self.requests.release_main()
+                except RequestError as error:
+                    raise SubmitRejected(str(error)) from error
                 await owner.stop_process()
 
             self._profile_owner = target

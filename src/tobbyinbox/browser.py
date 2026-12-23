@@ -67,7 +67,7 @@ def agent_config(topic: str, session: str, *, viewer_socket: Path | None = None)
         work_dir = state / "opencode-work" / key
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    sharing_args = ["--viewer-socket", str(viewer_socket)] if viewer_socket else []
+    sharing_args = ["--viewer-socket", str(viewer_socket), f"--chat-session={session}"] if viewer_socket else []
     prompt = (
         f"You are TobbyInbox. Start each chat by calling library.open on {USER_PROFILE}. "
         "Use confirmed answers as context. For an opening without an immediate task, "

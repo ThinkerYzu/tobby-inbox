@@ -70,13 +70,22 @@
     {% if run.state == "active" %}<p>Refresh to check for the result.</p>{% endif %}
   {% elif section == "notifications" %}
     <h1>Notifications</h1>
+    {% for job in form_requests %}
+      <article>
+        <h2>Form request: {{ job.goal }}</h2>
+        <p class="note">{{ job.url }}</p>
+        <p>{% if job.claimed %}A Secret Holder is working on it. Cancelling closes the chat's browser page.
+          {% else %}Waiting for a Secret Holder. The chat cannot use its browser until the request ends.{% endif %}</p>
+        <form method="post" action="/schedule/requests/{{ job.id }}/cancel"><button>Cancel request</button></form>
+      </article>
+    {% endfor %}
     {% for note in notes %}
       <article>
         <h2>{{ note.title }}{% if note.is_unread %} <span class="new">New</span>{% endif %}</h2>
         <p>{{ note.created_at }}</p>
         <form method="post" action="/schedule/notifications/{{ note.id }}/open"><button>Open notification</button></form>
       </article>
-    {% else %}<p>No notifications.</p>{% endfor %}
+    {% else %}{% if not form_requests %}<p>No notifications.</p>{% endif %}{% endfor %}
   {% elif section == "notification" %}
     <h1>{{ note.title }}</h1>
     <pre class="output">{{ note.body }}</pre>

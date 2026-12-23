@@ -10,6 +10,7 @@ from pydantic import BaseModel, field_validator
 
 from tobbyinbox import scheduling as jobs
 from tobbyinbox.browser import profile_path
+from tobbyinbox.mailbox import RequestError
 from tobbyinbox.scripts import ScriptError, ScriptRegistry
 from tobbyinbox.web_access import same_origin
 from tobbyinbox.web_ui import render_workspace
@@ -55,13 +56,14 @@ class TaskForm(BaseModel):
         )
 
 
-def render(request: Request, cfg, section: str, **context):
+def render(request: Request, cfg, section: str, *, form_requests=(), **context):
     runs, seen, unread_notes = jobs.inbox_state(cfg)
     return render_workspace(
         request,
         "schedule.html",
         {
-            "section": section, "runs": runs, "seen": seen, "notes_count": unread_notes,
+            "section": section, "runs": runs, "seen": seen, "notes_count": unread_notes + len(form_requests),
+            "form_requests": form_requests,
             "results_count": sum(run.id not in seen for run, _ in runs), **context,
         },
         referrer_policy="same-origin",
@@ -105,6 +107,9 @@ def task_or_404(cfg, task_id):
 def schedule_router(require_owner, viewer=None) -> APIRouter:
     router = APIRouter(prefix="/schedule", dependencies=[Depends(require_owner)])
 
+    def form_requests():
+        return viewer.requests.open_jobs if viewer else []
+
     @router.get("")
     def tasks(request: Request):
         cfg = jobs.scheduler_config()
@@ -117,7 +122,7 @@ def schedule_router(require_owner, viewer=None) -> APIRouter:
         runs, seen, unread_notes = jobs.inbox_state(jobs.scheduler_config())
         return {
             "results": sum(run.id not in seen for run, _ in runs),
-            "notifications": unread_notes,
+            "notifications": unread_notes + len(form_requests()),
         }
 
     @router.get("/new")
@@ -186,7 +191,16 @@ def schedule_router(require_owner, viewer=None) -> APIRouter:
     @router.get("/notifications")
     def notifications(request: Request):
         cfg = jobs.scheduler_config()
-        return render(request, cfg, "notifications", notes=jobs.notifications(cfg))
+        return render(request, cfg, "notifications", notes=jobs.notifications(cfg), form_requests=form_requests())
+
+    # Async, so the mailbox changes on the event loop and not in a worker thread.
+    @router.post("/requests/{job_id}/cancel", dependencies=[Depends(same_origin)])
+    async def cancel_form_request(job_id: str):
+        try:
+            viewer.requests.cancel(job_id, "The owner cancelled the request.")
+        except RequestError as error:
+            raise HTTPException(404, "Form request not found.") from error
+        return RedirectResponse("/schedule/notifications", status_code=303)
 
     @router.get("/notifications/{note_id}")
     async def notification(request: Request, note_id: int):
@@ -195,7 +209,7 @@ def schedule_router(require_owner, viewer=None) -> APIRouter:
         if note is None:
             raise HTTPException(404, "Notification not found.")
         login = next((share.url for share in viewer.logins if share.note_id == note_id), None) if viewer else None
-        return render(request, cfg, "notification", note=note, login=login)
+        return render(request, cfg, "notification", note=note, login=login, form_requests=form_requests())
 
     @router.post("/notifications/{note_id}/open", dependencies=[Depends(same_origin)])
     def open_notification(note_id: int):

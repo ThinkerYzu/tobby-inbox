@@ -88,7 +88,7 @@ RUN_INSTRUCTIONS = (
     "Check existing to-dos before adding follow-ups. Verify writes without repeating them. "
     "For a sign-in, or a form that needs details only the owner has, call form.request and then form.wait. "
     "A done message is a claim, so check the result where you can. If the request is refused, fails or expires, "
-    "or if form.request is not offered or no Holder is attached, use browser.share. If the owner cancelled it, "
+    "or if form.request is not offered or returns no_holder, use browser.share. If the owner cancelled it, "
     "report that instead. "
     "For a CAPTCHA or another manual browser step, call browser.share "
     "with the open runtime_id and short instructions. Never ask for secrets. The tool notifies "

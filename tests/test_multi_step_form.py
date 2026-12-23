@@ -13,7 +13,7 @@ from urllib.parse import parse_qs
 from mcp import Client, StdioServerParameters
 import pytest
 
-from test_job_browser import SCRIPT, needs_tabbraid, processes
+from test_job_browser import SCRIPT, needs_tabbraid, processes, until
 from tobbyinbox.browser_cache import caches_path
 from tobbyinbox.holder_link import create_secret, holder_lifespan, secret_path
 from tobbyinbox.job_browser import browsers_path, job_browsers
@@ -144,6 +144,7 @@ async def booking(tmp_path, clinic, *arguments, questions=None):
             sys.executable, "-I", str(SCRIPT), "--port", str(address[1]), "--secret-file", str(secret_path(state)),
             "--login", str(files / "form.json"), "--jobs", "1", *arguments, stdout=asyncio.subprocess.DEVNULL)
         try:
+            await until(lambda: manager.requests.holder)
             yield Booking(agent, clinic)
             assert await holder.wait() == 0
         finally:

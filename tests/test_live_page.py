@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from mcp import Client, StdioServerParameters, types
 import pytest
 
+from test_form_requests import with_holder
 from test_job_browser import SCRIPT, needs_tabbraid, processes, until
 from tobbyinbox import browser_cache
 from tobbyinbox.browser_cache import PrivateCache, cache_cleanup, caches_path, delete_unused_caches
@@ -138,8 +139,10 @@ class Agent:
 
 
 @asynccontextmanager
-async def agent_gateway(state, manager):
-    """A chat's tool gateway in its own process."""
+async def agent_gateway(state, manager, *, holder=True):
+    """A chat's tool gateway in its own process. Tests take its jobs themselves, unless a real `holder` will."""
+    if holder:
+        with_holder(manager.requests)
     async with manager.accept_shares(), Client(StdioServerParameters(command=sys.executable, args=[
         "-m", "tobbyinbox.browser_mcp", "--tabbraid", "tabbraid", "--profile", str(state / "main"),
         "--database", str(state / "scripts.sqlite3"),
@@ -301,7 +304,7 @@ async def test_a_holder_process_signs_the_agent_in(tmp_path, site):
     login = tmp_path / "home" / "login.json"
     login.write_text(json.dumps({"origin": site.origin, "success": "Welcome", "fields": {"password": SECRET}}))
     manager = ViewerManager()
-    async with (asyncio.timeout(50), agent_gateway(tmp_path, manager) as agent,
+    async with (asyncio.timeout(50), agent_gateway(tmp_path, manager, holder=False) as agent,
                 holder_lifespan(manager.requests, tmp_path) as address):
         holder = await asyncio.create_subprocess_exec(
             sys.executable, "-I", str(SCRIPT), "--port", str(address[1]), "--secret-file", str(secret_path(tmp_path)),
@@ -309,6 +312,7 @@ async def test_a_holder_process_signs_the_agent_in(tmp_path, site):
             stdout=asyncio.subprocess.DEVNULL)
         try:
             # The agent has no page open, so the requested one is opened for the Holder.
+            await until(lambda: manager.requests.holder)
             job = await agent.call("form.request", url=site.origin + "/login", goal="Sign in")
             while job["state"] in ("waiting", "working"):
                 job = await agent.call("form.wait", job_id=job["job_id"])

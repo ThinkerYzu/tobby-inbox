@@ -17,6 +17,7 @@ from mcp import Client, StdioServerParameters
 import pytest
 
 from scripted_holder import HolderClient
+from test_form_requests import leave_waiting, with_holder
 from tobbyinbox import job_browser, mailbox as mailbox_module
 from tobbyinbox.holder_link import create_secret, holder_lifespan, load_secret, secret_path
 from tobbyinbox.holder_page import BrowserLost
@@ -127,7 +128,7 @@ async def until(condition, seconds=10):
 
 
 def post(mailbox, url):
-    return mailbox.request("main", url, "Sign in", {})
+    return with_holder(mailbox).request("main", url, "Sign in", {})
 
 
 async def main_document(browser):
@@ -171,6 +172,7 @@ async def test_sign_in_end_to_end_leaves_no_secret(tmp_path, site, caplog, capfd
             "--login", str(login), "--jobs", "1", stdout=asyncio.subprocess.DEVNULL,
         )
         try:
+            await until(lambda: manager.requests.holder)
             job = await ask("form.request", url=site.origin + "/login", goal="Sign in")
             while job["state"] in ("waiting", "working"):
                 job = await ask("form.wait", job_id=job["job_id"])
@@ -234,7 +236,7 @@ async def test_the_scripted_holder_declines_pages_it_cannot_trust_or_use(tmp_pat
     login.write_text(json.dumps({"origin": site.origin, "fields": {"user": USER}, "success": "Welcome"}))
     mailbox = Mailbox()
     async with asyncio.timeout(40), job_browsers(mailbox, tmp_path), holder_lifespan(mailbox, tmp_path) as address:
-        job = post(mailbox, site.origin + path)
+        job = leave_waiting(mailbox, "main", site.origin + path, "Sign in", {})
         process = await asyncio.create_subprocess_exec(
             sys.executable, "-I", str(SCRIPT), "--port", str(address[1]), "--secret-file", str(secret_path(tmp_path)),
             "--login", str(login), "--jobs", "1", stdout=asyncio.subprocess.DEVNULL)
@@ -303,7 +305,7 @@ async def test_killing_the_holder_closes_the_browser(tmp_path, site, monkeypatch
     create_secret(tmp_path)
     mailbox, parent = Mailbox(), browsers_path(tmp_path)
     async with asyncio.timeout(40), job_browsers(mailbox, tmp_path), holder_lifespan(mailbox, tmp_path) as address:
-        job = post(mailbox, site.origin + "/login")
+        job = leave_waiting(mailbox, "main", site.origin + "/login", "Sign in", {})
         # It asks a question, so it is still attached with an open page when it is killed.
         holder = await asyncio.create_subprocess_exec(
             sys.executable, "-I", str(SCRIPT), "--port", str(address[1]), "--secret-file", str(secret_path(tmp_path)),
@@ -323,12 +325,14 @@ async def test_killing_the_holder_closes_the_browser(tmp_path, site, monkeypatch
 SERVER = """
 import asyncio, sys
 from pathlib import Path
+from types import SimpleNamespace
 from tobbyinbox.job_browser import job_browsers
 from tobbyinbox.mailbox import Mailbox
 
 async def main():
     mailbox = Mailbox()
     async with job_browsers(mailbox, Path(sys.argv[1])):
+        mailbox.attach(SimpleNamespace(job_changed=lambda job: None))
         job = mailbox.request("main", sys.argv[2], "Sign in", {})
         mailbox.claim(job.id, "temporary")
         await mailbox.page(job.id).call("page.info", {})

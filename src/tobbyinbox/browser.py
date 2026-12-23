@@ -90,7 +90,10 @@ def agent_config(topic: str, session: str, *, viewer_socket: Path | None = None)
         "and readable on light and dark backgrounds."
     )
     if viewer_socket:
-        prompt += " When the user needs to act on a live page, call browser.share and follow its handoff instructions."
+        prompt += (
+            " For sign-in or forms needing the user's private details, use form.request first. "
+            "For manual steps, call browser.share."
+        )
     command = [
         sys.executable, "-m", "tobbyinbox.browser_mcp",
         "--tabbraid", tabbraid_command(), "--profile", str(profile_path()),

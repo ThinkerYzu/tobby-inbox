@@ -29,6 +29,27 @@ APP_ORIGIN = "http://app.example.test"
 URL = "https://clinic.example/book"
 
 
+class IdleHolder:
+    """Attached, but takes no job."""
+
+    def job_changed(self, job):
+        pass
+
+
+def with_holder(mailbox):
+    """The mailbox, with a Holder that takes no job unless it already has one."""
+    if mailbox.holder is None:
+        mailbox.attach(IdleHolder())
+    return mailbox
+
+
+def leave_waiting(mailbox, *args):
+    """Post a job whose Holder disconnects before it claims it."""
+    job = with_holder(mailbox).request(*args)
+    mailbox.detach()
+    return job
+
+
 class FakeHolder:
     """Takes jobs inside the server process, as the real Holder will over its own connection."""
 
@@ -36,6 +57,8 @@ class FakeHolder:
         self.mailbox = mailbox
         self.on_waiting = on_waiting
         self.seen = []
+        if isinstance(mailbox.holder, IdleHolder):
+            mailbox.detach()
         mailbox.attach(self)
 
     def job_changed(self, job):
@@ -59,7 +82,7 @@ def origins(monkeypatch):
 @pytest.fixture
 def requests(monkeypatch):
     """A fresh mailbox in the running app's viewer and chat host."""
-    requests = Mailbox()
+    requests = with_holder(Mailbox())
     monkeypatch.setattr(viewer, "requests", requests)
     monkeypatch.setattr(chat.host, "requests", requests)
     monkeypatch.setattr(viewer, "_session", None)
@@ -67,7 +90,7 @@ def requests(monkeypatch):
 
 
 def post(mailbox, chat_name="main"):
-    return mailbox.request(chat_name, URL, "Book a checkup", {"date": "2027-01-12"})
+    return with_holder(mailbox).request(chat_name, URL, "Book a checkup", {"date": "2027-01-12"})
 
 
 # States
@@ -76,7 +99,7 @@ def post(mailbox, chat_name="main"):
 @pytest.mark.anyio
 async def test_holder_completes_a_job_after_a_question():
     mailbox = Mailbox()
-    early = post(mailbox)
+    early = leave_waiting(mailbox, "main", URL, "Book a checkup", {})
     assert mailbox.agent_view(early) == {"job_id": early.id, "state": "waiting", "holder_attached": False}
     holder = FakeHolder(mailbox)
     assert holder.seen == [(early.id, "waiting", None)]
@@ -224,8 +247,8 @@ async def test_requests_are_checked_and_belong_to_their_chat():
         await mailbox.wait("other", job.id)
     # Nothing changed, so the wait ends at its limit.
     assert (await mailbox.wait("main", job.id, 0.01)).state == "waiting"
+    FakeHolder(mailbox)
     with pytest.raises(RequestError, match="Another Holder"):
-        FakeHolder(mailbox)
         FakeHolder(mailbox)
 
 
@@ -249,6 +272,7 @@ class FakePage:
     def __init__(self, forms):
         self.forms = forms
         self.closed = 0
+        self.checks = 0
         self.cleared = []
         self.calls = []
         self.can_clear = True
@@ -256,6 +280,7 @@ class FakePage:
 
     async def check(self, url):
         assert self.forms.refusal
+        self.checks += 1
         if self.refusal:
             raise ValueError(self.refusal)
 
@@ -280,8 +305,10 @@ class FakePage:
 
 
 @asynccontextmanager
-async def gateway(manager, chat_name="main"):
+async def gateway(manager, chat_name="main", *, holder=True):
     """This chat's side of the private socket, with a stand-in for its browser."""
+    if holder:
+        with_holder(manager.requests)
     async with manager.accept_shares():
         forms = FormRequests(manager.share_socket, chat_name, asyncio.Lock())
         forms.page = FakePage(forms)
@@ -374,6 +401,76 @@ async def test_a_page_that_is_refused_posts_nothing_and_unlocks(origins):
         assert forms.refusal is None and not manager.requests.jobs and forms.page.closed == 0
         forms.page.refusal = None
         assert (await forms.call("form.request", REQUEST))["state"] == "waiting"
+
+
+@pytest.mark.anyio
+async def test_no_holder_is_reported_before_the_page_is_looked_at(origins):
+    manager = ViewerManager()
+    async with asyncio.timeout(10), gateway(manager, holder=False) as forms:
+        forms.page.refusal = "page_injected: Reload it."
+        with pytest.raises(ValueError) as refused:
+            await forms.call("form.request", REQUEST)
+        assert str(refused.value) == (
+            "no_holder: No Secret Holder is attached, so nothing was requested. Use browser.share, or tell the user.")
+        assert forms.refusal is None and not manager.requests.jobs and forms.page.checks == 0
+        # The page counts again once there is a Holder.
+        with_holder(manager.requests)
+        with pytest.raises(ValueError, match="page_injected"):
+            await forms.call("form.request", REQUEST)
+
+
+@pytest.mark.anyio
+async def test_a_holder_that_leaves_during_the_page_check_gets_no_job(origins, monkeypatch):
+    manager = ViewerManager()
+    async with asyncio.timeout(10), gateway(manager) as forms:
+        async def check(url):
+            manager.requests.detach()
+
+        monkeypatch.setattr(forms.page, "check", check)
+        with pytest.raises(ValueError, match="no_holder"):
+            await forms.call("form.request", REQUEST)
+        assert forms.refusal is None and not manager.requests.jobs and forms.page.closed == 0
+
+
+@pytest.mark.anyio
+async def test_a_connection_lost_during_the_holder_check_leaves_the_browser_alone(origins, monkeypatch):
+    manager = ViewerManager()
+    async with asyncio.timeout(10), gateway(manager) as forms:
+        def lose(**_):
+            for writer in tuple(manager._connections):
+                writer.close()
+
+        with monkeypatch.context() as patch:
+            patch.setattr(manager.requests, "check_holder", lose)
+            with pytest.raises(ValueError, match="lost"):
+                await forms.call("form.request", REQUEST)
+        assert forms.refusal is None and forms.page.closed == 0 and not manager.requests.jobs
+        assert (await forms.call("form.request", REQUEST))["state"] == "waiting"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("returns", [True, False])
+async def test_a_waiting_job_outlives_its_holder_only_for_the_reconnect_time(origins, monkeypatch, returns):
+    monkeypatch.setattr(mailbox_module, "RECONNECT_SECONDS", 0.3)
+    manager = ViewerManager()
+    async with asyncio.timeout(10), gateway(manager) as forms:
+        job_id = (await forms.call("form.request", REQUEST))["job_id"]
+        job = manager.requests.jobs[job_id]
+        # With a Holder attached there is no limit.
+        await asyncio.sleep(0.5)
+        assert job.state == "waiting"
+        manager.requests.detach()
+        await asyncio.sleep(0.1)
+        assert job.state == "waiting" and forms.refusal
+        if returns:
+            holder = FakeHolder(manager.requests)
+            assert holder.seen == [(job_id, "waiting", None)]
+            await asyncio.sleep(0.5)
+            assert job.state == "waiting"
+            return
+        view = await forms.call("form.wait", {"job_id": job_id})
+        assert (view["state"], view["browser"]) == ("failed", "kept") and "disconnected" in view["message"]
+        assert forms.refusal is None and forms.page.closed == 0 and forms.page.cleared == []
 
 
 @pytest.mark.anyio
@@ -516,8 +613,27 @@ async def test_gateway_refuses_every_browser_path_during_a_request(origins, tmp_
                 opened = await client.call_tool("runtime.open", {"url": origin, "operation_id": "open"})
                 page = {"runtime_id": opened.structured_content["runtime_id"]}
                 ask = {"url": origin, "goal": "Book a checkup"}
+
+                # Without a Holder the injected page keeps its input and stays usable.
+                async def act(tool, **args):
+                    document = (await client.call_tool("page.info", page)).structured_content["frames"][0]["document_id"]
+                    reply = await client.call_tool(tool, {**page, "document_id": document, **args})
+                    assert not reply.is_error, reply
+                    return reply.structured_content
+
+                async def look(script, operation):
+                    return (await act("page.evaluate", operation_id=operation, script=script))["result"]["value"]
+
+                await look("() => { document.querySelector('#date').value = 'typed'; return true; }", "type")
+                nobody = await client.call_tool("form.request", ask)
+                assert nobody.is_error and nobody.structured_content["error"].startswith("no_holder")
+                assert not requests.jobs and await look("() => document.querySelector('#date').value", "look") == "typed"
+                with_holder(requests)
+                assert "page_injected" in (await client.call_tool("form.request", ask)).structured_content["error"]
+                await act("page.clear_history")
+                await act("page.navigate", action="reload", operation_id="reload")
                 job = (await client.call_tool("form.request", ask)).structured_content
-                assert job["state"] == "waiting" and job["holder_attached"] is False
+                assert job["state"] == "waiting" and job["holder_attached"] is True
                 for name, args in {
                     "page.info": page, "runtime.list": {}, "runtime.close": page,
                     "operation.status": {"operation_id": "open"}, "page.diagnostics": page,

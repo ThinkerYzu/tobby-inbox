@@ -15,6 +15,7 @@ import sys
 import pytest
 
 from scripted_holder import HolderClient, Refused, proof
+from test_form_requests import leave_waiting
 from tobbyinbox import __main__ as launcher
 from tobbyinbox import holder_link, mailbox as mailbox_module
 from tobbyinbox.holder_link import create_secret, holder_lifespan, load_secret, secret_path
@@ -39,6 +40,11 @@ def free_port(monkeypatch):
 
 def post(mailbox, chat="main"):
     return mailbox.request(chat, URL, "Book a checkup", {"date": "2027-01-12"})
+
+
+def abandoned(mailbox):
+    """A waiting job whose Holder has disconnected."""
+    return leave_waiting(mailbox, "main", URL, "Book a checkup", {"date": "2027-01-12"})
 
 
 @asynccontextmanager
@@ -94,7 +100,7 @@ async def closed_without_a_word(reader):
 async def test_a_wrong_secret_gets_nothing_and_is_not_logged(tmp_path, caplog, capsys):
     caplog.set_level(logging.DEBUG)
     async with listening(tmp_path) as (mailbox, attach):
-        post(mailbox)
+        abandoned(mailbox)
         wrong = "w" * 43
         with pytest.raises(Refused, match="closed the connection"):
             await attach(wrong)
@@ -183,7 +189,7 @@ async def test_the_holder_refuses_a_server_that_does_not_know_the_secret():
 @pytest.mark.anyio
 async def test_waiting_jobs_are_delivered_on_attach_and_new_ones_pushed(tmp_path):
     async with listening(tmp_path) as (mailbox, attach):
-        early = post(mailbox)
+        early = abandoned(mailbox)
         client = await attach()
         assert client.jobs == [early.id]
         event = await asyncio.to_thread(client.event)
@@ -346,7 +352,7 @@ async def test_a_holder_that_reconnects_in_time_continues(tmp_path, monkeypatch)
 
 
 @pytest.mark.anyio
-async def test_a_holder_that_stays_away_fails_its_job_only(tmp_path, monkeypatch):
+async def test_a_holder_that_stays_away_fails_every_open_job(tmp_path, monkeypatch):
     assert mailbox_module.RECONNECT_SECONDS == 60
     monkeypatch.setattr(mailbox_module, "RECONNECT_SECONDS", 0.2)
     async with listening(tmp_path) as (mailbox, attach):
@@ -356,8 +362,9 @@ async def test_a_holder_that_stays_away_fails_its_job_only(tmp_path, monkeypatch
         client.close()
         await asyncio.wait_for(job.ended.wait(), 5)
         assert (job.state, job.message) == ("failed", "The Secret Holder disconnected.") and job.close_browser
-        assert waiting.state == "waiting"
-        assert (await attach()).jobs == [waiting.id]
+        # Nobody touched the page of the job that was never claimed.
+        assert waiting.state == "failed" and not waiting.close_browser
+        assert (await attach()).jobs == []
 
 
 @pytest.mark.anyio
@@ -456,7 +463,7 @@ def test_holder_options_need_a_secret(tmp_path, monkeypatch, capsys):
 @pytest.mark.anyio
 async def test_a_separate_process_takes_jobs(tmp_path):
     async with listening(tmp_path) as (mailbox, attach):
-        early = post(mailbox)
+        early = abandoned(mailbox)
         process = await asyncio.create_subprocess_exec(
             sys.executable, "-I", str(SCRIPT), "--port", str(attach.port),
             "--secret-file", str(secret_path(tmp_path)), "--ask", "Which time?", "--choice", "10:30", "--jobs", "2",

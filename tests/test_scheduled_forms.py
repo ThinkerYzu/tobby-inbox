@@ -14,7 +14,7 @@ from mcp import Client, StdioServerParameters
 import pytest
 from r2d2box import SubmitRejected
 
-from test_form_requests import APP_ORIGIN, FakeHolder, FakePage, origins, requests  # noqa: F401
+from test_form_requests import APP_ORIGIN, FakeHolder, FakePage, origins, requests, with_holder  # noqa: F401
 from test_job_browser import needs_tabbraid
 from test_live_page import SECRET, SESSION, Agent, document_of, fill, site  # noqa: F401
 from tobbyinbox import login_scheduler
@@ -103,6 +103,7 @@ def markers(manager):
 async def test_time_limit_stops_while_waiting_and_working_and_later_tasks_are_held(state):
     cfg, task, later = scheduler(state)
     manager = ViewerManager()
+    with_holder(manager.requests)
     async with asyncio.timeout(40), manager.accept_shares():
         run_id = await asyncio.to_thread(jobs.run_now, cfg, task.id)
         await until(lambda: manager.requests.open_jobs)
@@ -127,6 +128,7 @@ async def test_time_limit_stops_while_waiting_and_working_and_later_tasks_are_he
 async def test_time_spent_on_a_question_counts(state):
     cfg, task, _ = scheduler(state)
     manager = ViewerManager()
+    with_holder(manager.requests)
     async with asyncio.timeout(30), manager.accept_shares():
         run_id = await asyncio.to_thread(jobs.run_now, cfg, task.id)
         await until(lambda: manager.requests.open_jobs)
@@ -145,6 +147,7 @@ async def test_time_spent_on_a_question_counts(state):
 async def test_a_run_that_ends_with_its_job_open_releases_everything(state, claimed):
     cfg, task, later = scheduler(state, follow=False)
     manager = ViewerManager()
+    with_holder(manager.requests)
     async with asyncio.timeout(30), manager.accept_shares():
         run_id = await asyncio.to_thread(jobs.run_now, cfg, task.id)
         await until(lambda: manager.requests.open_jobs)
@@ -163,6 +166,7 @@ async def test_a_run_that_ends_with_its_job_open_releases_everything(state, clai
 async def test_stopping_the_server_ends_the_request_but_not_the_run(state):
     cfg, task, _ = scheduler(state, limit=20)
     manager = ViewerManager()
+    with_holder(manager.requests)
     async with asyncio.timeout(30):
         async with manager.accept_shares():
             run_id = await asyncio.to_thread(jobs.run_now, cfg, task.id)
@@ -180,6 +184,7 @@ async def test_stopping_the_server_ends_the_request_but_not_the_run(state):
 @asynccontextmanager
 async def run_gateway(manager, cfg, task):
     """The form requests of an active run of `task`, with a stand-in for its browser."""
+    with_holder(manager.requests)
     with core.open_store(cfg) as store:
         run_id = store.claim_run(task.id, config.utcnow())
     async with manager.accept_shares():
@@ -257,6 +262,8 @@ async def test_a_killed_server_does_not_leave_the_time_limit_stopped(tmp_path):
         connections.append(writer)
         assert json.loads(await reader.readline()) == {"form_run": "r_1"}
         writer.write(b'{"ready": true}\n')
+        check = json.loads(await reader.readline())
+        writer.write(json.dumps({"id": check["id"], "reply": {}}).encode() + b"\n")
         request = json.loads(await reader.readline())
         marker.touch()
         writer.write(json.dumps({"id": request["id"], "reply": {"job_id": "j", "state": "waiting"}}).encode() + b"\n")
@@ -381,6 +388,11 @@ async def test_a_holder_works_in_the_tasks_own_profile(state, site):  # noqa: F8
         await agent.open(site.origin + "/form")
         cache, = caches_path(state).glob("run-*")
         await agent.page("page.evaluate", script="() => 1")
+        # Nobody is there to be told, so the error names only browser.share.
+        assert (await agent.call("form.request", url=site.origin, goal="Fill it in"))["error"] == (
+            "no_holder: No Secret Holder is attached, so nothing was requested. Use browser.share.")
+        assert not manager.requests.jobs and not markers(manager) and "frames" in await agent.info()
+        with_holder(manager.requests)
         assert "page_injected" in (await agent.call("form.request", url=site.origin, goal="Fill it in"))["error"]
         assert not markers(manager)
         await agent.page("page.navigate", action="reload")
@@ -420,10 +432,30 @@ async def test_a_holder_works_in_the_tasks_own_profile(state, site):  # noqa: F8
 
 @pytest.mark.anyio
 @needs_tabbraid
+async def test_form_wait_returns_when_the_holder_leaves_before_it_claims(state, site, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(mailbox_module, "RECONNECT_SECONDS", 1)
+    manager = ViewerManager()
+    async with asyncio.timeout(40), scheduled_gateway(state, manager, state / "own") as agent:
+        with_holder(manager.requests)
+        await agent.open(site.origin + "/form")
+        document = (await agent.info())["frames"][0]["document_id"]
+        view = await agent.call("form.request", url=site.origin + "/form", goal="Fill it in")
+        waiting = asyncio.create_task(agent.outcome(SimpleNamespace(id=view["job_id"])))
+        await asyncio.sleep(0.2)
+        manager.requests.detach()
+        assert not waiting.done() and markers(manager)
+        ended = await waiting
+        assert (ended["state"], ended["browser"]) == ("failed", "kept") and not markers(manager)
+        assert (await agent.info())["frames"][0]["document_id"] == document
+
+
+@pytest.mark.anyio
+@needs_tabbraid
 async def test_an_agent_that_exits_during_form_wait_ends_its_job(state, site):  # noqa: F811
     manager = ViewerManager()
     async with asyncio.timeout(40):
         async with scheduled_gateway(state, manager, state / "own") as agent:
+            with_holder(manager.requests)
             await agent.open(site.origin + "/form")
             job, browser = await agent.claimed(site.origin + "/form")
             assert await document_of(browser)
@@ -454,6 +486,7 @@ async def test_form_requests_need_the_server_and_a_free_profile(state):
     profile.mkdir()
     with (profile / ".viewer.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        with_holder(manager.requests)
         async with asyncio.timeout(40), scheduled_gateway(state, manager, profile) as agent:
             assert "profile is busy" in (await agent.call("form.request", **REQUEST))["error"]
             assert not manager.requests.jobs and not markers(manager)

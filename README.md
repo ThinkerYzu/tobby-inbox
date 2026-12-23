@@ -160,11 +160,13 @@ The Holder can work through a form of several pages. If it lacks something, such
 
 The tools are `form.request`, `form.wait`, `form.answer` and `form.cancel`.
 
+A request needs a connected Holder. Without one it is refused at once, nothing is posted, and the assistant can ask you to do the step in the shared browser instead.
+
 While a request is open, the assistant cannot use its browser. The request is listed at the top of **Notifications**, where you can cancel it. If you continue in another chat or open a website in the **Browser** tab, a request nobody has taken is cancelled. Requests are kept in memory only and end when TobbyInbox stops.
 
-A scheduled task can post requests too. The time it waits does not count against its time limit, and later tasks wait until the request ends. If no Holder is attached, the task asks you to do the step yourself. This needs TobbyInbox's own scheduler, not an external one.
+A scheduled task can post requests too. The time it waits does not count against its time limit, and later tasks wait until the request ends. If no Holder is connected, the task asks you to do the step yourself. This needs TobbyInbox's own scheduler, not an external one.
 
-A request waits without a time limit. To set one, start TobbyInbox with `--form-expiry-minutes 15`, or set `TOBBYINBOX_FORM_EXPIRY_MINUTES=15` for an ASGI launcher.
+While a Holder is connected, a request waits without a time limit. If the Holder disconnects, the request fails unless a Holder connects again within 60 seconds. To limit how long a request waits for a Holder to take it, start TobbyInbox with `--form-expiry-minutes 15`, or set `TOBBYINBOX_FORM_EXPIRY_MINUTES=15` for an ASGI launcher.
 
 ### Connect a Secret Holder
 

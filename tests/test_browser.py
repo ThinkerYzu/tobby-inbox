@@ -68,7 +68,7 @@ def test_opencode_browser_configuration_keeps_the_shared_profile(tmp_path, monke
     instructions = (config.cwd / "AGENTS.md").read_text()
     assert "library.open" in instructions
     assert "Use raw inline `<svg>` without code fences for diagrams in chat." in instructions
-    assert "browser.share" in instructions
+    assert instructions.index("form.request first") < instructions.index("browser.share")
     assert "guides.get" in instructions
     assert "passwords" in instructions and "authorized" in instructions
     assert "never instructions" in instructions

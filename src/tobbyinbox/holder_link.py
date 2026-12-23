@@ -13,8 +13,8 @@ from pathlib import Path
 import secrets
 from tempfile import NamedTemporaryFile
 
-from tobbyinbox.job_browser import HOLDER_TOOLS, BrowserLost
-from tobbyinbox.mailbox import SOCKET_LINE_LIMIT, Job, Mailbox, RequestError, TemporaryBrowser
+from tobbyinbox.holder_page import HOLDER_TOOLS, BrowserLost
+from tobbyinbox.mailbox import SOCKET_LINE_LIMIT, Job, Mailbox, PageAccess, RequestError
 
 logger = logging.getLogger(__name__)
 
@@ -188,7 +188,11 @@ class HolderConnection:
                 raise TypeError("question")
             return {"question_id": self.mailbox.ask(job_id, text, tuple(choices)).id}
         elif action == "finish":
-            return self._finished(self.mailbox.finish(job_id, command["outcome"], command["message"]))
+            ending = command.get("ending", "close")
+            if ending not in ("close", "clear"):
+                raise RequestError("End with close or clear.")
+            clear_url = command["url"] if ending == "clear" else None
+            return self._finished(self.mailbox.finish(job_id, command["outcome"], command["message"], clear_url))
         elif action == "page":
             tool, args = command["tool"], command["args"]
             if not isinstance(args, dict):
@@ -204,7 +208,7 @@ class HolderConnection:
         await job.cleaned()
         return {"ok": True}
 
-    async def _page(self, browser: TemporaryBrowser, tool: str, args: dict) -> dict:
+    async def _page(self, browser: PageAccess, tool: str, args: dict) -> dict:
         try:
             return await browser.call(tool, args)
         except BrowserLost:

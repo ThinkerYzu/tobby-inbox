@@ -19,8 +19,10 @@ from mcp.server.stdio import stdio_server
 
 from tobbyinbox import scheduling as jobs
 from tobbyinbox.application_runtime import ApplicationRuntime
+from tobbyinbox.browser_cache import PrivateCache
 from tobbyinbox.browser_share import BrowserShare, share_tools
 from tobbyinbox.form_tools import FORM_TOOLS, FormRequests
+from tobbyinbox.live_page import LivePage
 from tobbyinbox.personal_data import state_lease
 from tobbyinbox.library import Library, LibraryNotFound
 from tobbyinbox.scripts import ScriptRegistry, run_script
@@ -538,16 +540,25 @@ async def serve(
 
 
 class ChatBrowser:
-    """Keep MCP context entry and exit in one task across request handlers."""
+    """The chat's TabBraid. It starts on first use, and again after aclose().
 
-    def __init__(self, child):
+    MCP context entry and exit stay in one task across request handlers. With `state`, each
+    process gets a cache directory there that is deleted when it stops.
+    """
+
+    def __init__(self, child, state=None):
         self.child = child
+        self.state = state
         self.lock = asyncio.Lock()
         self.owner = None
 
     async def _serve(self, ready, stop):
+        cache, child = None, self.child
         try:
-            async with stdio_client(self.child) as streams, ClientSession(*streams) as client:
+            if self.state is not None:
+                cache = await asyncio.to_thread(PrivateCache, self.state)
+                child = child.model_copy(update={"env": {**(child.env or {}), "XDG_CACHE_HOME": str(cache.path)}})
+            async with stdio_client(child) as streams, ClientSession(*streams) as client:
                 await client.initialize()
                 ready.set_result(client)
                 await stop.wait()
@@ -555,6 +566,9 @@ class ChatBrowser:
             if not ready.done():
                 ready.set_exception(error)
             raise
+        finally:
+            if cache is not None:
+                await asyncio.to_thread(cache.delete)
 
     async def _call(self, method, *args, **kwargs):
         async with self.lock:
@@ -588,17 +602,12 @@ class ChatBrowser:
 
 
 async def serve_child(child, command, profile, database, ready, share, tools, registry, forms=None):
-    async with aclosing(ApplicationRuntime((command,))) as runtime, aclosing(ChatBrowser(child)) as browser:
+    async with aclosing(ApplicationRuntime((command,))) as runtime, aclosing(ChatBrowser(child, database.parent)) as browser:
         def browser_refusal():
             return forms.refusal if forms else None
 
-        async def close_browser():
-            share.close()
-            share.runtime_id = share.viewer_url = None
-            await browser.aclose()
-
         if forms:
-            forms.close_browser = close_browser
+            forms.page = LivePage(browser, share)
 
         async def list_tools(_context, params):
             # The Claude connection and the upstream connection can negotiate

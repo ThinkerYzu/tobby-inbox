@@ -1,7 +1,6 @@
 """Agent tools that ask the Secret Holder to sign in or fill in a form, and the browser lockout they need."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
 from contextlib import suppress
 import json
 from pathlib import Path
@@ -9,8 +8,10 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 from mcp import types
 
+from tobbyinbox.holder_page import BrowserLost
+from tobbyinbox.live_page import LivePage
 from tobbyinbox.mailbox import (
-    CLEANUP_SECONDS, MAX_ANSWER, MAX_GOAL, MAX_URL, OPEN_STATES, SOCKET_LINE_LIMIT, WAIT_SECONDS, check_request,
+    CLEANUP_SECONDS, MAX_ANSWER, MAX_GOAL, MAX_URL, OPEN_STATES, PRIVATE_LINE_LIMIT, WAIT_SECONDS, check_request,
 )
 
 REPLY_SECONDS = 7
@@ -32,8 +33,10 @@ FORM_TOOLS = {
     item.name: item for item in (
         _tool("form.request",
               "Ask the user's Secret Holder, a separate program that knows their passwords and personal details, to "
-              "sign in to a site or complete a form. Never ask the user for those values. Your browser tools are "
-              "refused until the request ends, and if a Holder worked in your browser, its page is closed then. "
+              "sign in to a site or complete a form. Never ask the user for those values. It can take over your "
+              "open page with what you filled in, but page_injected refuses a page that got a script, so use "
+              "page.read, not page.evaluate. Your browser tools are refused until the request ends. Then browser "
+              "says what is left of yours: kept as it was, cleared (another page is open, see page.info) or closed. "
               "If holder_attached is false, nobody may take the request: tell the user, or call form.cancel and "
               "use browser.share.",
               {"url": {"type": "string", "minLength": 1, "maxLength": MAX_URL},
@@ -64,16 +67,18 @@ class FormRequests:
     """This chat's form requests, seen from its tool gateway, and the browser lock they hold.
 
     The lock closes before a request is sent and opens only when the server says the job has
-    ended, so a lost or late message leaves the browser locked. `close_browser` stops the agent's
-    browser. It runs before the lock opens when a Holder worked in that browser, and also when
-    the server disappears, because then nobody can say whether one did.
+    ended, so a lost or late message leaves the browser locked. `page` is the agent's browser. If a
+    Holder worked in it, it is cleared or closed before the lock opens. It is also closed when the
+    server disappears, because then nobody can say whether one did.
     """
 
     def __init__(self, socket: Path, chat: str, browser_lock: asyncio.Lock) -> None:
         self.socket = socket
         self.chat = chat
         self.browser_lock = browser_lock
-        self.close_browser: Callable[[], Awaitable[None]] | None = None
+        self.page: LivePage | None = None
+        # What is left of the agent's browser after the last job: kept, cleared or closed.
+        self.left = "kept"
         self.locked = False
         self.job_id: str | None = None
         self._unlocked = asyncio.Event()
@@ -83,6 +88,7 @@ class FormRequests:
         self._posting: asyncio.Task[dict] | None = None
         self._replies: dict[int, asyncio.Future[dict]] = {}
         self._last_id = 0
+        self._actions: set[asyncio.Task[None]] = set()
 
     @property
     def refusal(self) -> str | None:
@@ -111,9 +117,16 @@ class FormRequests:
         if view["job_id"] == self.job_id and view["state"] not in OPEN_STATES:
             # An ended job is reported only once the browser is closed or usable again.
             await self._unlocked.wait()
+            view = {**view, "browser": self.left}
         return view
 
     async def _post(self, url: str, goal: str, details: dict) -> dict:
+        try:
+            if self.page is not None:
+                await self.page.check(url)
+        except ValueError:
+            self._unlock()
+            raise
         try:
             view = await self._send("request", url=url, goal=goal, details=details)
         except ValueError:
@@ -155,7 +168,7 @@ class FormRequests:
             writer = None
             try:
                 async with asyncio.timeout(REPLY_SECONDS):
-                    reader, writer = await asyncio.open_unix_connection(self.socket, limit=SOCKET_LINE_LIMIT)
+                    reader, writer = await asyncio.open_unix_connection(self.socket, limit=PRIVATE_LINE_LIMIT)
                     writer.write(json.dumps({"form_chat": self.chat}).encode() + b"\n")
                     await writer.drain()
                     if not json.loads(await reader.readline()).get("ready"):
@@ -173,8 +186,11 @@ class FormRequests:
             while line := await reader.readline():
                 message = json.loads(line)
                 if message.get("event") == "ended":
-                    # Closing the browser takes seconds. Replies must keep arriving meanwhile.
-                    ending = asyncio.create_task(self._ended(message["close_browser"]))
+                    # Clearing or closing the browser takes seconds. Replies must keep arriving meanwhile.
+                    ending = asyncio.create_task(self._ended(message["close_browser"], message["clear_url"]))
+                elif message.get("event") == "page":
+                    self._actions.add(action := asyncio.create_task(self._act(message)))
+                    action.add_done_callback(self._actions.discard)
                 elif reply := self._replies.get(message.get("id")):
                     if not reply.done():
                         reply.set_result(message)
@@ -197,12 +213,40 @@ class FormRequests:
         if self.locked:
             await self._ended(True)
 
-    async def _ended(self, close_browser: bool) -> None:
-        if close_browser and self.close_browser is not None:
+    async def _act(self, message: dict) -> None:
+        """Run one page action of the Holder. Its result goes to the server, never to the agent."""
+        try:
+            if self.page is None or not self.locked:
+                raise BrowserLost
+            reply = await self.page.call(message["tool"], message["args"])
+        except BrowserLost:
+            reply = None
+        await self._tell({"page_reply": message["number"], "reply": reply})
+
+    async def _tell(self, message: dict) -> None:
+        if self._writer is not None:
+            with suppress(OSError):  # The read loop sees the same disconnect.
+                self._writer.write(json.dumps(message, ensure_ascii=False).encode("utf-8", "replace") + b"\n")
+                await self._writer.drain()
+
+    async def _ended(self, used: bool, clear_url: str | None = None) -> None:
+        """Clean the browser if a Holder `used` it, then give it back to the agent."""
+        # An action still running or queued must not reach the page after the agent has it again.
+        actions = list(self._actions)
+        for action in actions:
+            action.cancel()
+        await asyncio.gather(*actions, return_exceptions=True)
+        self.left = "kept"
+        if used and self.page is not None:
             async with self.browser_lock:
-                # Leaving TabBraid's context stops its process even when it reports an error.
-                with suppress(Exception):
-                    await self.close_browser()
+                if clear_url is not None and await self.page.clear(clear_url):
+                    self.left = "cleared"
+                else:
+                    self.left = "closed"
+                    # Leaving TabBraid's context stops its process even when it reports an error.
+                    with suppress(Exception):
+                        await self.page.close()
+        await self._tell({"cleaned": self.left})
         self._unlock()
 
     def _unlock(self) -> None:

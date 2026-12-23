@@ -1,13 +1,15 @@
 """Hold the form requests agents post for the Secret Holder, in the server's memory only."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 import json
 import os
 import secrets
 from typing import Protocol
 from urllib.parse import urlsplit
+
+from tobbyinbox.holder_page import BrowserLost
 
 WAITING, WORKING, QUESTION = "waiting", "working", "question"
 OPEN_STATES = (WAITING, WORKING, QUESTION)
@@ -20,8 +22,10 @@ RECONNECT_SECONDS = 60
 CLEANUP_SECONDS = 10
 ENDED_JOBS_KEPT = 50
 MAX_URL, MAX_GOAL, MAX_DETAILS, MAX_ANSWER, MAX_MESSAGE = 2048, 1000, 4096, 2000, 2000
-# One line of JSON on the private socket. It fits every text limit above, even in 4-byte characters.
+# One line of JSON from a Holder. It fits every text limit above, even in 4-byte characters.
 SOCKET_LINE_LIMIT = 65536
+# One line on the private socket, which also carries page results. TabBraid keeps those to about 3 MiB.
+PRIVATE_LINE_LIMIT = 16 << 20
 EXPIRY_VARIABLE = "TOBBYINBOX_FORM_EXPIRY_MINUTES"
 
 
@@ -52,8 +56,12 @@ class Job:
     message: str = ""
     # Set when the job ends: the Holder worked in the agent's browser, so its page must not go back.
     close_browser: bool = False
-    # The job's own browser, when it was claimed with the temporary profile.
-    browser: "TemporaryBrowser | None" = field(default=None, repr=False)
+    # Where the Holder wants the agent's browser left, if it asked for that instead of closing it.
+    clear_url: str | None = None
+    # The way to the agent's own browser. It is used only if the job is claimed with that profile.
+    agent_browser: "PageAccess | None" = field(default=None, repr=False)
+    # The browser the Holder works in, from the claim on.
+    browser: "PageAccess | None" = field(default=None, repr=False)
     ended: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     changed: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     expiry: asyncio.TimerHandle | None = field(default=None, repr=False)
@@ -67,13 +75,16 @@ class Job:
         return self.state in (WORKING, QUESTION)
 
     async def cleaned(self) -> None:
-        """Wait until nothing is left of an ended job's temporary browser. Returns at once for an open job."""
+        """Wait until the browser of an ended job is deleted, or for the agent's own, cleared or closed.
+
+        Returns at once for an open job.
+        """
         if self.browser is not None and not self.open:
             await self.browser.closed.wait()
 
 
-class TemporaryBrowser(Protocol):
-    """What the mailbox and the Holder's connection need of job_browser.JobBrowser."""
+class PageAccess(Protocol):
+    """What the mailbox and the Holder's connection need of a job's browser."""
 
     closed: asyncio.Event
 
@@ -87,8 +98,7 @@ class Holder(Protocol):
         """Called for each open job on attach, then at every change of any job. Must not block or raise."""
 
 
-def check_request(url: str, goal: str, details: dict) -> None:
-    """Raise RequestError unless the three can be posted as a form request."""
+def check_url(url: str) -> None:
     try:
         target = urlsplit(url)
         valid = target.scheme in ("http", "https") and target.hostname and target.username is None
@@ -96,6 +106,11 @@ def check_request(url: str, goal: str, details: dict) -> None:
         valid = False
     if not valid or len(url) > MAX_URL:
         raise RequestError("Use an HTTP or HTTPS URL without a user name.")
+
+
+def check_request(url: str, goal: str, details: dict) -> None:
+    """Raise RequestError unless the three can be posted as a form request."""
+    check_url(url)
     if not isinstance(goal, str) or not 1 <= len(goal) <= MAX_GOAL:
         raise RequestError(f"Describe the goal in 1 to {MAX_GOAL} characters.")
     if not isinstance(details, dict) or len(json.dumps(details, ensure_ascii=False)) > MAX_DETAILS:
@@ -124,7 +139,7 @@ class Mailbox:
         self.holder: Holder | None = None
         self.expiry_seconds: float | None = None
         # Starts a temporary browser at a URL. The second argument is called if it stops by itself.
-        self.open_browser: Callable[[str, Callable[[], None]], TemporaryBrowser] | None = None
+        self.open_browser: Callable[[str, Callable[[], None]], PageAccess] | None = None
         self._reconnect: asyncio.TimerHandle | None = None
 
     @property
@@ -141,12 +156,14 @@ class Mailbox:
 
     # Agent side. `chat` is the chat session asking, and a job of another chat looks unknown.
 
-    def request(self, chat: str, url: str, goal: str, details: dict) -> Job:
+    def request(
+        self, chat: str, url: str, goal: str, details: dict, agent_browser: PageAccess | None = None,
+    ) -> Job:
         """Post a waiting job and offer it to the attached Holder."""
         check_request(url, goal, details)
         if current := self.open_job(chat):
             raise RequestError(f"Form request {current.id} is still open. Wait for it or cancel it first.")
-        job = Job(secrets.token_hex(8), chat, url, goal, details)
+        job = Job(secrets.token_hex(8), chat, url, goal, details, agent_browser=agent_browser)
         self.jobs[job.id] = job
         if self.expiry_seconds is not None:
             job.expiry = asyncio.get_running_loop().call_later(self.expiry_seconds, self._expire, job)
@@ -242,9 +259,11 @@ class Mailbox:
             raise RequestError("Choose the agent or the temporary profile.")
         if profile == TEMPORARY_PROFILE and self.open_browser is not None:
             try:
-                job.browser = self.open_browser(job.url, lambda: self._browser_lost(job))
+                job.browser = self.open_browser(job.url, lambda: self.browser_lost(job))
             except OSError as error:
                 raise RequestError("The temporary browser could not start.") from error
+        if profile == AGENT_PROFILE:
+            job.browser = job.agent_browser
         self._stop_expiry(job)
         job.state, job.profile = WORKING, profile
         self._changed(job)
@@ -268,13 +287,22 @@ class Mailbox:
         self._changed(job)
         return job.question
 
-    def finish(self, job_id: str, outcome: str, message: str) -> Job:
-        """End a claimed job. With a question open, the only outcome is `failed`."""
+    def finish(self, job_id: str, outcome: str, message: str, clear_url: str | None = None) -> Job:
+        """End a claimed job. With a question open, the only outcome is `failed`.
+
+        The browser closes, unless `clear_url` says where to leave the agent's own browser. It
+        then goes back to the agent without its history, or closes if that fails.
+        """
         job = self._job(job_id)
         if outcome not in HOLDER_OUTCOMES:
             raise RequestError("Finish with done, refused or failed.")
         if not job.claimed or (job.state == QUESTION and outcome != "failed"):
             raise RequestError("That form request cannot finish now.")
+        if clear_url is not None:
+            if job.profile != AGENT_PROFILE:
+                raise RequestError("A temporary browser is always closed, not cleared.")
+            check_url(clear_url)
+            job.clear_url = clear_url
         self._end(job, outcome, message)
         return job
 
@@ -284,18 +312,20 @@ class Mailbox:
             raise RequestError("Unknown form request. TobbyInbox forgets them when it restarts.")
         return job
 
-    def page(self, job_id: str) -> TemporaryBrowser:
+    def page(self, job_id: str) -> PageAccess:
         """The browser a claimed job's page actions go to."""
         job = self._job(job_id)
         if not job.claimed:
             raise RequestError("That form request is not being worked on.")
         if job.browser is None:
-            raise RequestError("Page actions need the temporary profile. The agent's browser is not available yet.")
+            raise RequestError("That form request has no browser.")
         return job.browser
 
-    def _browser_lost(self, job: Job) -> None:
+    def browser_lost(self, job: Job) -> None:
+        """Fail a job because the browser its Holder works in is gone."""
         if job.open:
-            self._end(job, "failed", "The temporary browser could not open the page or stopped.")
+            owner = "temporary" if job.profile == TEMPORARY_PROFILE else "chat's"
+            self._end(job, "failed", f"The {owner} browser could not open the page or stopped.")
 
     def _expire(self, job: Job) -> None:
         if job.state == WAITING:
@@ -340,6 +370,52 @@ class Mailbox:
         return view
 
 
+class AgentBrowser:
+    """The agent's own browser, reached through its tool gateway's connection.
+
+    `closed` is set when the gateway has cleared or closed that browser, or has gone.
+    """
+
+    def __init__(self, send: Callable[[dict], Awaitable[None]], lost: Callable[[], None]) -> None:
+        self.closed = asyncio.Event()
+        self._send = send
+        self._lost = lost
+        self._stopped = False
+        self._replies: dict[int, asyncio.Future[dict | None]] = {}
+        self._last_number = 0
+
+    def stop(self) -> None:
+        """Give up all page actions. The gateway cancels them when it hears that the job has ended."""
+        self._stopped = True
+        for reply in self._replies.values():
+            if not reply.done():
+                reply.set_result(None)
+
+    async def call(self, tool: str, args: dict) -> dict:
+        if self._stopped:
+            raise BrowserLost
+        self._last_number = number = self._last_number + 1
+        reply = self._replies[number] = asyncio.get_running_loop().create_future()
+        try:
+            await self._send({"event": "page", "number": number, "tool": tool, "args": args})
+            answer = await reply
+        except OSError:
+            answer = None
+        finally:
+            del self._replies[number]
+        if answer is None:
+            if not self._stopped:
+                self._lost()
+            raise BrowserLost
+        return answer
+
+    def replied(self, number: int, reply: dict | None) -> None:
+        """Pass on the gateway's answer to one action. None means that its browser is gone."""
+        waiting = self._replies.get(number)
+        if waiting and not waiting.done():
+            waiting.set_result(reply)
+
+
 async def serve_gateway(
     mailbox: Mailbox, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, chat: str,
     check_browser: Callable[[], None],
@@ -348,7 +424,9 @@ async def serve_gateway(
 
     Requests carry an `id` that the reply repeats, because form.cancel must work while form.wait
     is pending. `check_browser` raises RuntimeError when the owner has the chat's browser.
-    When a job ends, the gateway gets an `ended` event, always after the reply that named the job.
+    When a job ends, the gateway gets an `ended` event, always after the reply that named the job,
+    and answers it with `cleaned`. It has one job at a time, so `page_reply` and `cleaned` are
+    about the latest one.
     """
     tasks: set[asyncio.Task[None]] = set()
     posted: list[Job] = []
@@ -361,8 +439,10 @@ async def serve_gateway(
         action = message["action"]
         if action == "request":
             check_browser()
-            posted.append(mailbox.request(chat, message["url"], message["goal"], message["details"]))
-            return posted[-1]
+            browser = AgentBrowser(send, lambda: mailbox.browser_lost(job))
+            job = mailbox.request(chat, message["url"], message["goal"], message["details"], browser)
+            posted.append(job)
+            return job
         if action == "wait":
             return await mailbox.wait(chat, message["job_id"])
         if action == "answer":
@@ -371,12 +451,17 @@ async def serve_gateway(
             return mailbox.cancel(message["job_id"], "The agent cancelled the request.", chat=chat)
         raise RequestError("Unknown form request action.")
 
+    async def cleaned(job: Job) -> None:
+        # The agent hears of an ending only when the Holder's page is gone. The gateway sees to
+        # that itself for its own browser, once it gets the `ended` event.
+        if job.browser is not job.agent_browser:
+            await job.cleaned()
+
     async def handle(message: dict) -> None:
         job = None
         try:
             job = await act(message)
-            # The agent hears of an ending only when the Holder's page is gone.
-            await job.cleaned()
+            await cleaned(job)
             reply = {"reply": mailbox.agent_view(job)}
         except (ValueError, RuntimeError) as error:
             reply = {"error": str(error)}
@@ -386,20 +471,29 @@ async def serve_gateway(
             await send({"id": message.get("id"), **reply})
             if job is not None and message["action"] == "request":
                 await job.ended.wait()
-                await job.cleaned()
-                await send({"event": "ended", "job_id": job.id, "close_browser": job.close_browser})
+                await cleaned(job)
+                await send({"event": "ended", "job_id": job.id, "close_browser": job.close_browser,
+                            "clear_url": job.clear_url})
         except OSError:
             pass  # The read loop below sees the same disconnect and ends the job.
 
     try:
         await send({"ready": True})
         while line := await reader.readline():
-            task = asyncio.create_task(handle(json.loads(line)))
-            tasks.add(task)
-            task.add_done_callback(tasks.discard)
+            message = json.loads(line)
+            if "page_reply" in message:
+                posted[-1].agent_browser.replied(message["page_reply"], message["reply"])
+            elif "cleaned" in message:
+                posted[-1].agent_browser.closed.set()
+            else:
+                task = asyncio.create_task(handle(message))
+                tasks.add(task)
+                task.add_done_callback(tasks.discard)
     finally:
         for job in posted:
             mailbox.gateway_lost(job)
+            # Without its server the gateway closes the browser, and so does the end of its process.
+            job.agent_browser.closed.set()
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

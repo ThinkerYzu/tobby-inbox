@@ -5,7 +5,7 @@ It uses only the standard library, so it can run outside TobbyInbox's environmen
     python tests/scripted_holder.py --port 8082 --secret-file FILE --ask "Which time?" --choice 09:00
 
 FILE holds what `--new-holder-secret` printed. Without --jobs it runs until TobbyInbox closes the connection.
-With --login FILE it signs in to a test site in the job's temporary browser. That file is JSON:
+With --login FILE it signs in to a test site in the job's browser. That file is JSON:
 
     {"origin": "http://127.0.0.1:9000", "fields": {"user": "...", "password": "..."}, "success": "Welcome"}
 
@@ -165,8 +165,11 @@ def main():
     parser.add_argument("--ask", metavar="QUESTION", help="ask this once in each job")
     parser.add_argument("--choice", action="append", default=[])
     parser.add_argument("--login", type=Path, metavar="FILE", help="sign in to the site this JSON file describes")
+    parser.add_argument("--clear", metavar="URL", help="with --profile agent, leave the browser there instead of closing it")
     parser.add_argument("--jobs", type=int, help="exit after this many jobs")
     args = parser.parse_args()
+
+    ending = {"ending": "clear", "url": args.clear} if args.clear else {}
 
     client = HolderClient(args.port, args.secret_file.read_text().strip(), args.host, timeout=None)
     print(json.dumps({"attached": True, "jobs": client.jobs}), flush=True)
@@ -184,10 +187,10 @@ def main():
                 client.command("ask", job_id=job_id, text=args.ask, choices=args.choice)
             elif state == "working" and args.login:
                 outcome, message = sign_in(client, job_id, json.loads(args.login.read_text()))
-                client.command("finish", job_id=job_id, outcome=outcome, message=message)
+                client.command("finish", job_id=job_id, outcome=outcome, message=message, **ending)
             elif state == "working":
                 message = f"Finished with {job['answer']}." if "answer" in job else "Finished."
-                client.command("finish", job_id=job_id, outcome="done", message=message)
+                client.command("finish", job_id=job_id, outcome="done", message=message, **ending)
             elif state != "question":
                 ended += 1
     except Refused as error:

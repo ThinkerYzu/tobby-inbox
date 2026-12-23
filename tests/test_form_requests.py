@@ -21,6 +21,7 @@ from tobbyinbox.__main__ import add_server_arguments
 from tobbyinbox.app import app, chat, chat_prompt, viewer
 from tobbyinbox.chat_sessions import CHAT_TOPIC, ChatHost, ChatTranscriptStore
 from tobbyinbox.form_tools import FormRequests
+from tobbyinbox.holder_page import BrowserLost
 from tobbyinbox.mailbox import Mailbox, RequestError, configured_expiry
 from tobbyinbox.viewer import ProfileBusy, SharedViewer, ViewerManager
 
@@ -161,6 +162,9 @@ async def test_a_job_in_a_temporary_profile_leaves_the_agents_page_alone():
     mailbox.claim(job.id, "temporary")
     with pytest.raises(RequestError, match="not waiting"):
         mailbox.claim(job.id)
+    with pytest.raises(RequestError, match="always closed"):
+        mailbox.finish(job.id, "done", "Paid.", URL)
+    assert job.open
     mailbox.finish(job.id, "done", "Paid.")
     assert not job.close_browser
 
@@ -238,19 +242,48 @@ async def test_old_outcomes_are_dropped(monkeypatch):
 # The gateway's lock
 
 
+class FakePage:
+    """Stands for the agent's browser. Records what is done with it, which must always be behind the lock."""
+
+    def __init__(self, forms):
+        self.forms = forms
+        self.closed = 0
+        self.cleared = []
+        self.calls = []
+        self.can_clear = True
+        self.refusal = None
+
+    async def check(self, url):
+        assert self.forms.refusal
+        if self.refusal:
+            raise ValueError(self.refusal)
+
+    async def call(self, tool, args):
+        assert self.forms.refusal
+        self.calls.append(tool)
+        if tool == "page.type":
+            await asyncio.sleep(30)
+        if tool == "page.click":
+            raise BrowserLost
+        return {"ok": True, "result": {"text": "é" * args.get("size", 0) + "\ud800" * args.get("broken", 0)}}
+
+    async def clear(self, url):
+        assert self.forms.refusal
+        self.cleared.append(url)
+        return self.can_clear
+
+    async def close(self):
+        assert self.forms.refusal, "The browser must stay locked until it is closed."
+        await asyncio.sleep(0.02)
+        self.closed += 1
+
+
 @asynccontextmanager
 async def gateway(manager, chat_name="main"):
-    """This chat's side of the private socket, with a stand-in for closing the browser."""
+    """This chat's side of the private socket, with a stand-in for its browser."""
     async with manager.accept_shares():
         forms = FormRequests(manager.share_socket, chat_name, asyncio.Lock())
-        forms.closed = 0
-
-        async def close_browser():
-            assert forms.refusal, "The browser must stay locked until it is closed."
-            await asyncio.sleep(0.02)
-            forms.closed += 1
-
-        forms.close_browser = close_browser
+        forms.page = FakePage(forms)
         try:
             yield forms
         finally:
@@ -285,7 +318,7 @@ async def test_request_waits_for_a_running_browser_call_and_then_locks(origins):
         await asyncio.sleep(0.05)
         assert (await forms.call("form.cancel", {"job_id": view["job_id"]}))["state"] == "cancelled"
         assert (await waiting)["state"] == "cancelled"
-        assert forms.refusal is None and forms.closed == 0
+        assert forms.refusal is None and forms.page.closed == 0
 
 
 @pytest.mark.anyio
@@ -308,7 +341,73 @@ async def test_claimed_job_closes_the_browser_before_the_lock_opens(origins, end
             view = await waiting
         assert view["state"] == ("done" if end == "done" else "cancelled")
         # The agent learns the outcome only after the browser is closed.
-        assert forms.closed == 1 and forms.refusal is None
+        assert forms.page.closed == 1 and forms.refusal is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("works", [True, False])
+async def test_a_browser_that_cannot_be_cleared_is_closed(origins, works):
+    manager = ViewerManager()
+    async with asyncio.timeout(10), gateway(manager) as forms:
+        forms.page.can_clear = works
+        FakeHolder(manager.requests, lambda job: manager.requests.claim(job.id))
+        job_id = (await forms.call("form.request", REQUEST))["job_id"]
+        job = manager.requests.jobs[job_id]
+        with pytest.raises(RequestError, match="URL"):
+            manager.requests.finish(job_id, "done", "", "file:///etc/passwd")
+        assert job.open
+        manager.requests.finish(job_id, "done", "Booked.", URL)
+        await job.cleaned()
+        view = await forms.call("form.wait", {"job_id": job_id})
+        assert view["browser"] == ("cleared" if works else "closed")
+        assert forms.page.cleared == [URL] and forms.page.closed == (not works) and forms.refusal is None
+
+
+@pytest.mark.anyio
+async def test_a_page_that_is_refused_posts_nothing_and_unlocks(origins):
+    manager = ViewerManager()
+    async with asyncio.timeout(10), gateway(manager) as forms:
+        forms.page.refusal = "page_injected: Reload it."
+        with pytest.raises(ValueError, match="page_injected"):
+            await forms.call("form.request", REQUEST)
+        assert forms.refusal is None and not manager.requests.jobs and forms.page.closed == 0
+        forms.page.refusal = None
+        assert (await forms.call("form.request", REQUEST))["state"] == "waiting"
+
+
+@pytest.mark.anyio
+async def test_page_actions_reach_the_agents_browser_and_stop_with_the_job(origins):
+    manager = ViewerManager()
+    async with asyncio.timeout(10), gateway(manager) as forms:
+        FakeHolder(manager.requests, lambda job: manager.requests.claim(job.id))
+        job_id = (await forms.call("form.request", REQUEST))["job_id"]
+        browser = manager.requests.page(job_id)
+        # Page content is far longer than the lines this socket carried before.
+        reply = await browser.call("page.read", {"size": 1_500_000})
+        assert len(reply["result"]["text"]) == 1_500_000
+        assert (await browser.call("page.read", {"broken": 1}))["ok"]
+        running = asyncio.create_task(browser.call("page.type", {}))
+        await until(lambda: "page.type" in forms.page.calls)
+        manager.requests.finish(job_id, "done", "", URL)
+        with pytest.raises(BrowserLost):
+            await running
+        with pytest.raises(BrowserLost):
+            await browser.call("page.info", {})
+        await manager.requests.jobs[job_id].cleaned()
+        assert not forms._actions and forms.page.cleared == [URL]
+
+
+@pytest.mark.anyio
+async def test_a_lost_page_fails_the_job_and_closes_the_browser(origins):
+    manager = ViewerManager()
+    async with asyncio.timeout(10), gateway(manager) as forms:
+        FakeHolder(manager.requests, lambda job: manager.requests.claim(job.id))
+        job_id = (await forms.call("form.request", REQUEST))["job_id"]
+        with pytest.raises(BrowserLost):
+            await manager.requests.page(job_id).call("page.click", {})
+        view = await forms.call("form.wait", {"job_id": job_id})
+        assert view["state"] == "failed" and view["message"] == "The chat's browser could not open the page or stopped."
+        assert view["browser"] == "closed" and forms.page.closed == 1
 
 
 @pytest.mark.anyio
@@ -318,7 +417,7 @@ async def test_holder_refusing_at_once_unlocks_an_untouched_browser(origins):
         FakeHolder(manager.requests, lambda job: manager.requests.refuse(job.id, "Unknown site."))
         view = await forms.call("form.request", REQUEST)
         assert view["state"] == "refused" and view["message"] == "Unknown site."
-        assert forms.refusal is None and forms.closed == 0
+        assert forms.refusal is None and forms.page.closed == 0
 
 
 @pytest.mark.anyio
@@ -347,7 +446,7 @@ async def test_lost_server_closes_the_browser_and_ends_the_job(origins):
         with pytest.raises(ValueError, match="lost"):
             await waiting
         await until(lambda: forms.refusal is None)
-        assert forms.closed == 1 and manager.requests.jobs[job_id].state == "cancelled"
+        assert forms.page.closed == 1 and manager.requests.jobs[job_id].state == "cancelled"
         # The outcome can still be read, over a new connection.
         assert (await forms.call("form.wait", {"job_id": job_id}))["state"] == "cancelled"
         assert (await forms.call("form.request", REQUEST))["state"] == "waiting"

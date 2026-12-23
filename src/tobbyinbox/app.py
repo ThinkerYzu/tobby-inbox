@@ -17,6 +17,7 @@ from starlette.websockets import WebSocket
 
 from tobbyinbox import DEFAULT_LOGIN_ID
 from tobbyinbox.browser import agent_config, state_path
+from tobbyinbox.browser_cache import cache_cleanup
 from tobbyinbox.chat_sessions import (
     CHAT_OPENING_PROMPT, CHAT_TOPIC, MAIN_SESSION, SESSION_COOKIE, ChatHost, ChatTranscriptStore,
 )
@@ -92,7 +93,7 @@ async def lifespan(application: FastAPI):
     with state_lease(state_path()):
         initialize_database(state_path())
         async with (
-            viewer.accept_shares(), chat.lifespan(application), scheduler_lifespan(),
+            cache_cleanup(state_path()), viewer.accept_shares(), chat.lifespan(application), scheduler_lifespan(),
             job_browsers(viewer.requests, state_path()), holder_lifespan(viewer.requests, state_path()),
         ):
             try:

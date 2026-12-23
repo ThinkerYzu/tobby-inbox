@@ -19,7 +19,8 @@ import pytest
 from scripted_holder import HolderClient
 from tobbyinbox import job_browser, mailbox as mailbox_module
 from tobbyinbox.holder_link import create_secret, holder_lifespan, load_secret, secret_path
-from tobbyinbox.job_browser import BrowserLost, browsers_path, job_browsers
+from tobbyinbox.holder_page import BrowserLost
+from tobbyinbox.job_browser import browsers_path, job_browsers
 from tobbyinbox.mailbox import Mailbox, RequestError
 from tobbyinbox.personal_data import reset_personal_data
 from tobbyinbox.viewer import ViewerManager
@@ -420,10 +421,14 @@ async def test_page_commands_are_checked_and_passed_on(tmp_path, caplog):
         mailbox.cancel(job.id, "Stop.")
         assert job.browser.stopped and "not being worked on" in (await command("page", **page))["error"]
 
-        # The agent's own browser is not reachable yet.
+        # A temporary browser cannot be cleared, and an unknown ending leaves the job open.
         job = post(mailbox, "https://clinic.example/")
-        await command("claim", job_id=job.id, profile="agent")
-        assert "temporary profile" in (await command("page", **page | {"job_id": job.id}))["error"]
+        await command("claim", job_id=job.id, profile="temporary")
+        finish = {"job_id": job.id, "outcome": "done", "message": "Done."}
+        assert "always closed" in (await command("finish", **finish, ending="clear", url="https://clinic.example/"))["error"]
+        assert "Invalid" in (await command("finish", **finish, ending="clear"))["error"]
+        assert "close or clear" in (await command("finish", **finish, ending=PASSWORD))["error"]
+        assert job.open
     assert PASSWORD not in caplog.text
 
 

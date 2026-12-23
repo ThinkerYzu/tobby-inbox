@@ -149,7 +149,14 @@ TobbyInbox allows one active handoff at a time. After you click **Done**, the as
 
 ### Form requests
 
-The assistant can post a request to have a sign-in or a form completed by a Secret Holder, a separate program that knows your passwords and personal details. A Holder can [connect](#connect-a-secret-holder), and sign in or fill in a form in a temporary browser. That browser and its files are deleted when the request ends, so the assistant gets only the outcome, not the sign-in. Working in the assistant's own browser is not available yet. The tools are `form.request`, `form.wait`, `form.answer` and `form.cancel`.
+The assistant can post a request to have a sign-in or a form completed by a Secret Holder, a separate program that knows your passwords and personal details. A Holder can [connect](#connect-a-secret-holder), and sign in or fill in a form. The Holder chooses where:
+
+- **In a temporary browser.** That browser and its files are deleted when the request ends, so the assistant gets only the outcome, not the sign-in.
+- **In the assistant's own browser**, on the page it has open. Afterwards the assistant is signed in there. The browser goes back on another page, without its history, or is closed.
+
+TobbyInbox refuses a page that the assistant ran a script in, because the script could read what the Holder types. The assistant then has to reload it. This check needs a TabBraid newer than 0.1.5.
+
+The tools are `form.request`, `form.wait`, `form.answer` and `form.cancel`.
 
 While a request is open, the assistant cannot use its browser. The request is listed at the top of **Notifications**, where you can cancel it. If you continue in another chat or open a website in the **Browser** tab, a request nobody has taken is cancelled. Requests are kept in memory only and end when TobbyInbox stops.
 
@@ -168,7 +175,7 @@ Run the command again to replace the secret. This needs no restart and disconnec
 
 For a Holder on another device, add `--holder-host` with this computer's address. The connection is not encrypted, so anyone who can watch that network can read what the Holder sends. Use a trusted network or an SSH tunnel.
 
-`tests/scripted_holder.py` is a small example of a Holder. With `--login` it signs in to a test site.
+`tests/scripted_holder.py` is a small example of a Holder. With `--login` it signs in to a test site, and with `--profile agent --clear URL` it does so in the assistant's browser and leaves it at that URL.
 
 ## Reuse a browser script
 

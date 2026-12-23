@@ -27,7 +27,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from tobbyinbox.browser import profile_path, tabbraid_command
-from tobbyinbox.mailbox import SOCKET_LINE_LIMIT, Mailbox, serve_gateway
+from tobbyinbox.mailbox import PRIVATE_LINE_LIMIT, Mailbox, serve_gateway
 
 
 logger = logging.getLogger(__name__)
@@ -191,7 +191,7 @@ class ViewerManager:
 
         with TemporaryDirectory(prefix="tobby-share-", dir="/tmp") as directory:
             path = Path(directory) / "viewer.sock"
-            server = await asyncio.start_unix_server(self._accept_share, path=path, limit=SOCKET_LINE_LIMIT)
+            server = await asyncio.start_unix_server(self._accept_share, path=path, limit=PRIVATE_LINE_LIMIT)
             async with server:
                 self.share_socket = path
                 os.environ["TOBBY_LOGIN_SOCKET"] = str(path)

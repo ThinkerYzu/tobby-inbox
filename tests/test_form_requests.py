@@ -92,7 +92,8 @@ async def test_holder_completes_a_job_after_a_question():
     # An open question is returned at once, every time.
     view = mailbox.agent_view(await mailbox.wait("main", early.id))
     assert view["state"] == "question"
-    assert view["question"] == {"id": question.id, "text": "Which time?", "choices": ["09:00", "10:30"]}
+    assert view["question"] == {"id": question.id, "text": "Which time?", "choices": ["09:00", "10:30"],
+                                "untrusted": mailbox_module.UNTRUSTED}
     for outcome in ("done", "refused"):
         with pytest.raises(RequestError):
             mailbox.finish(early.id, outcome, "Too soon.")

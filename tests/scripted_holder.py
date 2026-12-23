@@ -10,6 +10,11 @@ With --login FILE it signs in to a test site in the job's browser. That file is 
     {"origin": "http://127.0.0.1:9000", "fields": {"user": "...", "password": "..."}, "success": "Welcome"}
 
 `fields` maps the names of form fields to the values for them, and `success` is text on the page after sign-in.
+It works the same way through a form of several pages. For a field it has no value for, it can ask the agent:
+
+    "questions": {"time": "Which time?"}
+
+For a drop-down it offers the choices on the page. `finished` is the message for the agent instead of "Signed in.".
 """
 
 import argparse
@@ -100,6 +105,10 @@ class PageError(Exception):
     pass
 
 
+class JobEnded(Exception):
+    """The job ended while the Holder waited for an answer."""
+
+
 CHOOSE = """({name, value}) => {
     const field = document.querySelector(`select[name="${CSS.escape(name)}"]`);
     field.value = value;
@@ -112,13 +121,57 @@ def origin(url):
     return f"{parts.scheme}://{parts.netloc}"
 
 
+def choices_of(item, login):
+    """The texts of a drop-down's choices, without any that shows one of the owner's values."""
+    texts = [option["text"] for option in item["options"] if option["value"]]
+    return [text for text in texts if not any(value in text for value in login["fields"].values())]
+
+
+def ask_agent(client, job_id, text, choices):
+    """Ask one question and return the answer. Events of other jobs stay for the main loop."""
+    def ended(event):
+        return event.get("job_id") == job_id and event["state"] not in ("working", "question")
+
+    if "error" in client.command("ask", job_id=job_id, text=text, choices=choices):
+        # The event of an ending comes before the refusal it causes.
+        raise JobEnded if any(map(ended, client.events)) else PageError("question_refused")
+    others = []
+    try:
+        while True:
+            event = client.event()
+            if ended(event) or event["job_id"] != job_id:
+                others.append(event)
+            if ended(event):
+                raise JobEnded
+            if event["job_id"] == job_id and "answer" in event:
+                return event["answer"]
+    finally:
+        client.events[:0] = others
+
+
+def answer_for(client, job_id, item, login):
+    """The agent's answer as a value for this one field, or None if it gave none that fits.
+
+    An answer is never read as anything but a value. For a drop-down it must be one of the choices.
+    """
+    text = login["questions"][item["name"]]
+    if item["field"] != "select":
+        return ask_agent(client, job_id, text, [])
+    choices = choices_of(item, login)
+    for question in (text, f"{text} Answer with one of the choices."):
+        answer = ask_agent(client, job_id, question, choices)
+        if answer in choices:
+            return next(option["value"] for option in item["options"] if option["text"] == answer)
+    return None
+
+
 def sign_in(client, job_id, login):
     """Fill and submit pages until the success text shows. Returns the outcome and a message without secrets.
 
     Every page is checked before it is filled. All later calls name the checked document, so
     nothing is typed if the page has changed since. The new page is then checked in turn.
     """
-    submitted = None
+    submitted, values = None, dict(login["fields"])
     for _ in range(100):
         try:
             info = client.page(job_id, "page.info")
@@ -131,13 +184,23 @@ def sign_in(client, job_id, login):
             document = main["document_id"]
             items = client.page(job_id, "page.read", document_id=document)["items"]
             if any(login["success"] in item.get("text", "") for item in items):
-                return "done", "Signed in."
-            fields = [item for item in items if item["type"] == "field" and item.get("name") in login["fields"]]
+                return "done", login.get("finished", "Signed in.")
+            named = [item for item in items if item["type"] == "field" and "name" in item]
+            unknown = next((item for item in named if item["name"] in login.get("questions", {})
+                            and item["name"] not in values), None)
+            if unknown:
+                answer = answer_for(client, job_id, unknown, login)
+                if answer is None:
+                    return "failed", "The answer was not one of the choices."
+                values[unknown["name"]] = answer
+                # The page may have changed meanwhile, so it is checked again.
+                continue
+            fields = [item for item in named if item["name"] in values]
             if not fields:
                 return "failed", "The page has no known field."
             for number, item in enumerate(fields):
                 action = {"document_id": document, "operation_id": f"{document}-{number}"}
-                value = login["fields"][item["name"]]
+                value = values[item["name"]]
                 if item["field"] == "select":
                     client.page(job_id, "page.evaluate", **action, script=CHOOSE,
                                 args={"name": item["name"], "value": value})
@@ -186,7 +249,10 @@ def main():
             elif state == "working" and args.ask and "answer" not in job:
                 client.command("ask", job_id=job_id, text=args.ask, choices=args.choice)
             elif state == "working" and args.login:
-                outcome, message = sign_in(client, job_id, json.loads(args.login.read_text()))
+                try:
+                    outcome, message = sign_in(client, job_id, json.loads(args.login.read_text()))
+                except JobEnded:
+                    continue
                 client.command("finish", job_id=job_id, outcome=outcome, message=message, **ending)
             elif state == "working":
                 message = f"Finished with {job['answer']}." if "answer" in job else "Finished."

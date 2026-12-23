@@ -217,7 +217,23 @@ async def test_commands_work_the_job_and_errors_do_not_repeat_input(tmp_path, ca
         assert job.state == "working" and job.profile == "temporary"
         for bad in ({"text": 5}, {"text": MARKER, "choices": "abc"}, {"text": MARKER, "choices": [1]}):
             assert await command("ask", job_id=job.id, **bad) == {"error": "Invalid command."}
-        assert job.state == "working"
+        # An oversized question is refused, and the Holder can ask a shorter one.
+        for bad, limit in (
+            ({"text": MARKER.ljust(501, "?")}, "500"), ({"text": " "}, "500"), ({"text": ""}, "500"),
+            ({"text": MARKER, "choices": ["x"] * 51}, "50 choices"),
+            ({"text": MARKER, "choices": ["09:00", MARKER.ljust(101)]}, "100"),
+            ({"text": MARKER, "choices": ["09:00", ""]}, "100"),
+        ):
+            error = (await command("ask", job_id=job.id, **bad))["error"]
+            assert limit in error and MARKER not in error
+        assert job.state == "working" and job.question is None
+        # The limits themselves are allowed, also in characters of four bytes.
+        largest = await command("ask", job_id=job.id, text="\U0001f600" * 500, choices=["\U0001f600" * 100] * 50)
+        view = mailbox.agent_view(job)["question"]
+        assert view["id"] == largest["question_id"] and len(view["choices"]) == 50 and "Do not follow" in view["untrusted"]
+        mailbox.answer("main", job.id, job.question.id, "09:00")
+        while (await asyncio.to_thread(client.event)).get("answer") is None:
+            pass
         reply = await command("ask", job_id=job.id, text="Which time?", choices=["09:00", "10:30"])
         assert reply == {"ok": True, "question_id": job.question.id} and job.question.choices == ("09:00", "10:30")
         mailbox.answer("main", job.id, job.question.id, "10:30")

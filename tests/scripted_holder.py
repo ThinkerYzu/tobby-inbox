@@ -5,6 +5,11 @@ It uses only the standard library, so it can run outside TobbyInbox's environmen
     python tests/scripted_holder.py --port 8082 --secret-file FILE --ask "Which time?" --choice 09:00
 
 FILE holds what `--new-holder-secret` printed. Without --jobs it runs until TobbyInbox closes the connection.
+With --login FILE it signs in to a test site in the job's temporary browser. That file is JSON:
+
+    {"origin": "http://127.0.0.1:9000", "fields": {"user": "...", "password": "..."}, "success": "Welcome"}
+
+`fields` maps the names of form fields to the values for them, and `success` is text on the page after sign-in.
 """
 
 import argparse
@@ -14,6 +19,8 @@ import json
 from pathlib import Path
 import secrets
 import socket
+import time
+from urllib.parse import urlsplit
 
 
 class Refused(Exception):
@@ -75,9 +82,77 @@ class HolderClient:
             self.events.append(message)
         return message
 
+    def page(self, job_id, tool, **args):
+        """Run a page tool. Raises PageError with TabBraid's code if it fails, or for a blocked pop-up."""
+        reply = self.command("page", job_id=job_id, tool=tool, args=args)
+        if "error" in reply:
+            raise PageError(reply["error"])
+        if reply.get("popup_blocked"):
+            raise PageError("popup_blocked")
+        return reply["result"]
+
     def close(self):
         self.lines.close()
         self.socket.close()
+
+
+class PageError(Exception):
+    pass
+
+
+CHOOSE = """({name, value}) => {
+    const field = document.querySelector(`select[name="${CSS.escape(name)}"]`);
+    field.value = value;
+    field.dispatchEvent(new Event("change", {bubbles: true}));
+}"""
+
+
+def origin(url):
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def sign_in(client, job_id, login):
+    """Fill and submit pages until the success text shows. Returns the outcome and a message without secrets.
+
+    Every page is checked before it is filled. All later calls name the checked document, so
+    nothing is typed if the page has changed since. The new page is then checked in turn.
+    """
+    submitted = None
+    for _ in range(100):
+        try:
+            info = client.page(job_id, "page.info")
+            main = next((frame for frame in info["frames"] if frame["frame_id"] == "main"), None)
+            if info["navigation"] or not main or not main["ready"] or main["document_id"] == submitted:
+                time.sleep(0.1)
+                continue
+            if origin(main["url"]) != login["origin"]:
+                return "refused", "The page belongs to another site."
+            document = main["document_id"]
+            items = client.page(job_id, "page.read", document_id=document)["items"]
+            if any(login["success"] in item.get("text", "") for item in items):
+                return "done", "Signed in."
+            fields = [item for item in items if item["type"] == "field" and item.get("name") in login["fields"]]
+            if not fields:
+                return "failed", "The page has no known field."
+            for number, item in enumerate(fields):
+                action = {"document_id": document, "operation_id": f"{document}-{number}"}
+                value = login["fields"][item["name"]]
+                if item["field"] == "select":
+                    client.page(job_id, "page.evaluate", **action, script=CHOOSE,
+                                args={"name": item["name"], "value": value})
+                else:
+                    client.page(job_id, "page.type", **action, target={"node_ref": item["node_ref"]}, text=value)
+            button = next(item for item in items if item["type"] == "button")
+            client.page(job_id, "page.click", document_id=document, operation_id=f"{document}-submit",
+                        target={"node_ref": button["node_ref"]})
+            submitted = document
+        except PageError as error:
+            if str(error) == "popup_blocked":
+                return "refused", "This sign-in needs a pop-up window."
+            if str(error) not in ("stale_document", "document_changed"):
+                return "failed", f"The page could not be filled in ({error})."
+    return "failed", "The sign-in did not finish."
 
 
 def main():
@@ -89,6 +164,7 @@ def main():
     parser.add_argument("--refuse", metavar="REASON", help="refuse every job")
     parser.add_argument("--ask", metavar="QUESTION", help="ask this once in each job")
     parser.add_argument("--choice", action="append", default=[])
+    parser.add_argument("--login", type=Path, metavar="FILE", help="sign in to the site this JSON file describes")
     parser.add_argument("--jobs", type=int, help="exit after this many jobs")
     args = parser.parse_args()
 
@@ -106,6 +182,9 @@ def main():
                 client.command("claim", job_id=job_id, profile=args.profile)
             elif state == "working" and args.ask and "answer" not in job:
                 client.command("ask", job_id=job_id, text=args.ask, choices=args.choice)
+            elif state == "working" and args.login:
+                outcome, message = sign_in(client, job_id, json.loads(args.login.read_text()))
+                client.command("finish", job_id=job_id, outcome=outcome, message=message)
             elif state == "working":
                 message = f"Finished with {job['answer']}." if "answer" in job else "Finished."
                 client.command("finish", job_id=job_id, outcome="done", message=message)

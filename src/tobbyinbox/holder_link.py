@@ -1,7 +1,7 @@
 """Let one Secret Holder, a separate program, attach over TCP and take form requests."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
 import errno
 import hashlib
@@ -13,7 +13,8 @@ from pathlib import Path
 import secrets
 from tempfile import NamedTemporaryFile
 
-from tobbyinbox.mailbox import SOCKET_LINE_LIMIT, Job, Mailbox, RequestError
+from tobbyinbox.job_browser import HOLDER_TOOLS, BrowserLost
+from tobbyinbox.mailbox import SOCKET_LINE_LIMIT, Job, Mailbox, RequestError, TemporaryBrowser
 
 logger = logging.getLogger(__name__)
 
@@ -23,8 +24,8 @@ DEFAULT_HOST, PREFERRED_PORT = "127.0.0.1", 8082
 SERVER, HOLDER = "server", "holder"
 HANDSHAKE_SECONDS, HANDSHAKE_LINE, MAX_UNVERIFIED = 10, 1024, 16
 PING_SECONDS, PONG_SECONDS = 15, 5
-# A Holder that stops reading is dropped once this much is waiting for it.
-MAX_UNSENT = 1 << 20
+# A Holder that stops reading is dropped once this much is waiting for it. One page result can have 3 MiB.
+MAX_UNSENT = 8 << 20
 
 
 def secret_path(state: Path) -> Path:
@@ -92,8 +93,11 @@ class HolderConnection:
         self.writer = writer
         self.secret = secret
         self._heard = asyncio.Event()
+        self._slow: set[asyncio.Task[None]] = set()
 
     def send(self, message: dict) -> None:
+        if self.writer.transport.is_closing():
+            return
         self.writer.write(json.dumps(message, ensure_ascii=False).encode("utf-8", "replace") + b"\n")
         if self.writer.transport.get_write_buffer_size() > MAX_UNSENT:
             self.drop()
@@ -140,21 +144,39 @@ class HolderConnection:
             if reply is not None:
                 self.send(reply)
 
+    def _reply_later(self, number: object, slow: Awaitable[dict]) -> None:
+        """Send a command's reply when `slow` has it, so that a long page action holds up nothing else.
+
+        It goes on if the Holder disconnects. One that comes back asks operation.status what happened.
+        """
+        async def finish() -> None:
+            self.send({"id": number, **await slow})
+
+        self._slow.add(task := asyncio.create_task(finish()))
+        task.add_done_callback(self._slow.discard)
+
     def _run(self, line: bytes) -> dict | None:
-        """Carry out one command and return the reply. Replies never repeat what the Holder sent, except its id."""
+        """Carry out one command and return the reply, or None if it comes later or not at all.
+
+        Error texts never repeat what the Holder sent. A page result can, and goes only to the Holder.
+        """
         number = None
         try:
             command = _parse(line)
             number = command.get("id")
             if command["action"] == "pong":
                 return None
-            return {"id": number, "ok": True, **self._act(command)}
+            reply = self._act(command)
+            if not isinstance(reply, dict):
+                self._reply_later(number, reply)
+                return None
+            return {"id": number, "ok": True, **reply}
         except RequestError as error:
             return {"id": number, "error": str(error)}
         except (KeyError, TypeError, ValueError):
             return {"id": number, "error": "Invalid command."}
 
-    def _act(self, command: dict) -> dict:
+    def _act(self, command: dict) -> dict | Awaitable[dict]:
         action, job_id = command["action"], command["job_id"]
         if action == "claim":
             self.mailbox.claim(job_id, command["profile"])
@@ -166,10 +188,27 @@ class HolderConnection:
                 raise TypeError("question")
             return {"question_id": self.mailbox.ask(job_id, text, tuple(choices)).id}
         elif action == "finish":
-            self.mailbox.finish(job_id, command["outcome"], command["message"])
+            return self._finished(self.mailbox.finish(job_id, command["outcome"], command["message"]))
+        elif action == "page":
+            tool, args = command["tool"], command["args"]
+            if not isinstance(args, dict):
+                raise TypeError("arguments")
+            if not isinstance(tool, str) or tool not in HOLDER_TOOLS:
+                raise RequestError("Unknown page tool.")
+            return self._page(self.mailbox.page(job_id), tool, args)
         else:
             raise RequestError("Unknown command.")
         return {}
+
+    async def _finished(self, job: Job) -> dict:
+        await job.cleaned()
+        return {"ok": True}
+
+    async def _page(self, browser: TemporaryBrowser, tool: str, args: dict) -> dict:
+        try:
+            return await browser.call(tool, args)
+        except BrowserLost:
+            return {"error": "The job's browser has closed."}
 
 
 class HolderLink:

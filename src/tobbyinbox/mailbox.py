@@ -16,6 +16,8 @@ AGENT_PROFILE, TEMPORARY_PROFILE = "agent", "temporary"
 
 WAIT_SECONDS = 45
 RECONNECT_SECONDS = 60
+# The most that closing a job's temporary browser and deleting its files takes.
+CLEANUP_SECONDS = 10
 ENDED_JOBS_KEPT = 50
 MAX_URL, MAX_GOAL, MAX_DETAILS, MAX_ANSWER, MAX_MESSAGE = 2048, 1000, 4096, 2000, 2000
 # One line of JSON on the private socket. It fits every text limit above, even in 4-byte characters.
@@ -50,6 +52,8 @@ class Job:
     message: str = ""
     # Set when the job ends: the Holder worked in the agent's browser, so its page must not go back.
     close_browser: bool = False
+    # The job's own browser, when it was claimed with the temporary profile.
+    browser: "TemporaryBrowser | None" = field(default=None, repr=False)
     ended: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     changed: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     expiry: asyncio.TimerHandle | None = field(default=None, repr=False)
@@ -61,6 +65,21 @@ class Job:
     @property
     def claimed(self) -> bool:
         return self.state in (WORKING, QUESTION)
+
+    async def cleaned(self) -> None:
+        """Wait until nothing is left of an ended job's temporary browser. Returns at once for an open job."""
+        if self.browser is not None and not self.open:
+            await self.browser.closed.wait()
+
+
+class TemporaryBrowser(Protocol):
+    """What the mailbox and the Holder's connection need of job_browser.JobBrowser."""
+
+    closed: asyncio.Event
+
+    def stop(self) -> None: ...
+
+    async def call(self, tool: str, args: dict) -> dict: ...
 
 
 class Holder(Protocol):
@@ -104,6 +123,8 @@ class Mailbox:
         self.jobs: dict[str, Job] = {}
         self.holder: Holder | None = None
         self.expiry_seconds: float | None = None
+        # Starts a temporary browser at a URL. The second argument is called if it stops by itself.
+        self.open_browser: Callable[[str, Callable[[], None]], TemporaryBrowser] | None = None
         self._reconnect: asyncio.TimerHandle | None = None
 
     @property
@@ -219,6 +240,11 @@ class Mailbox:
             raise RequestError("That form request is not waiting.")
         if profile not in (AGENT_PROFILE, TEMPORARY_PROFILE):
             raise RequestError("Choose the agent or the temporary profile.")
+        if profile == TEMPORARY_PROFILE and self.open_browser is not None:
+            try:
+                job.browser = self.open_browser(job.url, lambda: self._browser_lost(job))
+            except OSError as error:
+                raise RequestError("The temporary browser could not start.") from error
         self._stop_expiry(job)
         job.state, job.profile = WORKING, profile
         self._changed(job)
@@ -258,6 +284,19 @@ class Mailbox:
             raise RequestError("Unknown form request. TobbyInbox forgets them when it restarts.")
         return job
 
+    def page(self, job_id: str) -> TemporaryBrowser:
+        """The browser a claimed job's page actions go to."""
+        job = self._job(job_id)
+        if not job.claimed:
+            raise RequestError("That form request is not being worked on.")
+        if job.browser is None:
+            raise RequestError("Page actions need the temporary profile. The agent's browser is not available yet.")
+        return job.browser
+
+    def _browser_lost(self, job: Job) -> None:
+        if job.open:
+            self._end(job, "failed", "The temporary browser could not open the page or stopped.")
+
     def _expire(self, job: Job) -> None:
         if job.state == WAITING:
             self._end(job, "expired", "No Holder took the request in time.")
@@ -275,6 +314,8 @@ class Mailbox:
         job.state, job.question, job.answer, job.message = state, None, None, message
         # The agent already has these, and only an open job needs them.
         job.details = {}
+        if job.browser is not None:
+            job.browser.stop()
         job.ended.set()
         self._changed(job)
         ended = [key for key, item in self.jobs.items() if not item.open]
@@ -334,6 +375,8 @@ async def serve_gateway(
         job = None
         try:
             job = await act(message)
+            # The agent hears of an ending only when the Holder's page is gone.
+            await job.cleaned()
             reply = {"reply": mailbox.agent_view(job)}
         except (ValueError, RuntimeError) as error:
             reply = {"error": str(error)}
@@ -343,6 +386,7 @@ async def serve_gateway(
             await send({"id": message.get("id"), **reply})
             if job is not None and message["action"] == "request":
                 await job.ended.wait()
+                await job.cleaned()
                 await send({"event": "ended", "job_id": job.id, "close_browser": job.close_browser})
         except OSError:
             pass  # The read loop below sees the same disconnect and ends the job.

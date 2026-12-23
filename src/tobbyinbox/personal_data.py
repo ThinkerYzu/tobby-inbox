@@ -10,6 +10,7 @@ from ai_crontab import config, core
 
 from tobbyinbox.agent_database import database_path
 from tobbyinbox.browser import profile_path, state_path
+from tobbyinbox.job_browser import browsers_path
 from tobbyinbox.library import Library
 from tobbyinbox.scheduling import own_profile_paths
 from tobbyinbox.scripts import ScriptRegistry
@@ -48,10 +49,11 @@ def reset_personal_data() -> None:
     profile = profile_path()
     chat = state / "chat"
     scheduler = state / "scheduler"
+    leftovers = browsers_path(state)
     lock_name = ".viewer.lock"
     with state_lease(state, resetting=True), ExitStack() as stack:
         datasets = database_path(state)
-        for directory in (profile.parent, profile, chat, state / "library", scheduler, scheduler / "tasks"):
+        for directory in (profile.parent, profile, chat, leftovers, state / "library", scheduler, scheduler / "tasks"):
             if directory.is_symlink():
                 raise ValueError(f"Cannot reset a directory linked outside its normal location: {directory}")
 
@@ -90,6 +92,9 @@ def reset_personal_data() -> None:
         Library(state).reset_user_profile()
         if chat.exists():
             shutil.rmtree(chat)
+        if leftovers.exists():
+            # Temporary browsers of a server that was killed.
+            shutil.rmtree(leftovers)
         _remove_database(state / "todos.sqlite3")
         _remove_database(datasets)
 

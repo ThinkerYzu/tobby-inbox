@@ -10,10 +10,12 @@ from jsonschema import Draft202012Validator
 from mcp import types
 
 from tobbyinbox.mailbox import (
-    MAX_ANSWER, MAX_GOAL, MAX_URL, OPEN_STATES, SOCKET_LINE_LIMIT, WAIT_SECONDS, check_request,
+    CLEANUP_SECONDS, MAX_ANSWER, MAX_GOAL, MAX_URL, OPEN_STATES, SOCKET_LINE_LIMIT, WAIT_SECONDS, check_request,
 )
 
 REPLY_SECONDS = 7
+# These replies can wait for a job to end and its temporary browser to be deleted.
+EXTRA_SECONDS = {"wait": WAIT_SECONDS + CLEANUP_SECONDS, "cancel": CLEANUP_SECONDS}
 LOCKED = ("The browser is locked while form request {job} is open. Use form.wait or form.cancel. "
           "Tools that need no browser still work.")
 
@@ -128,7 +130,7 @@ class FormRequests:
         number = self._last_id
         reply = self._replies[number] = asyncio.get_running_loop().create_future()
         try:
-            async with asyncio.timeout(REPLY_SECONDS + (WAIT_SECONDS if action == "wait" else 0)):
+            async with asyncio.timeout(REPLY_SECONDS + EXTRA_SECONDS.get(action, 0)):
                 message = {"id": number, "action": action, **fields}
                 self._writer.write(json.dumps(message, ensure_ascii=False).encode() + b"\n")
                 await self._writer.drain()

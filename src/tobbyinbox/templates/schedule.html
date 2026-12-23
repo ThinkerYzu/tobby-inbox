@@ -9,7 +9,7 @@
     {% for task in tasks %}
       <article>
         <h2><a href="/schedule/tasks/{{ task.id }}">{{ task.name }}</a></h2>
-        <p>{{ task.schedule }} · {% if waiting and task.id in waiting %}<a href="{{ waiting[task.id] }}">Waiting for you</a>{% elif task.id in running %}Running{% elif not task.enabled %}Paused{% elif task.next_run %}Next {{ task.next_run }}{% else %}No upcoming run{% endif %}</p>
+        <p>{{ task.schedule }} · {% if waiting and task.id in waiting %}<a href="{{ waiting[task.id][0] }}">{{ waiting[task.id][1] }}</a>{% elif task.id in running %}Running{% elif not task.enabled %}Paused{% elif task.next_run %}Next {{ task.next_run }}{% else %}No upcoming run{% endif %}</p>
         <form class="controls" method="post" action="/schedule/tasks/{{ task.id }}/control">
           <button name="action" value="run">Run now</button>
           {% if task.enabled %}<button name="action" value="pause">Pause</button>
@@ -74,8 +74,10 @@
       <article>
         <h2>Form request: {{ job.goal }}</h2>
         <p class="note">{{ job.url }}</p>
-        <p>{% if job.claimed %}A Secret Holder is working on it. Cancelling closes the chat's browser page.
-          {% else %}Waiting for a Secret Holder. The chat cannot use its browser until the request ends.{% endif %}</p>
+        {% set owner = "task" if job.run else "chat" %}
+        {% if job.run %}<p>Scheduled task: {{ job.run.task_name }}. Later tasks wait until the request ends.</p>{% endif %}
+        <p>{% if job.claimed %}A Secret Holder is working on it. Cancelling closes the {{ owner }}'s browser page.
+          {% else %}Waiting for a Secret Holder. The {{ owner }} cannot use its browser until the request ends.{% endif %}</p>
         <form method="post" action="/schedule/requests/{{ job.id }}/cancel"><button>Cancel request</button></form>
       </article>
     {% endfor %}

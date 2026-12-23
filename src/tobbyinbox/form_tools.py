@@ -64,17 +64,21 @@ FORM_TOOLS = {
 
 
 class FormRequests:
-    """This chat's form requests, seen from its tool gateway, and the browser lock they hold.
+    """One agent's form requests, seen from its tool gateway, and the browser lock they hold.
 
     The lock closes before a request is sent and opens only when the server says the job has
     ended, so a lost or late message leaves the browser locked. `page` is the agent's browser. If a
     Holder worked in it, it is cleared or closed before the lock opens. It is also closed when the
     server disappears, because then nobody can say whether one did.
+
+    `chat` is the chat session or, if `scheduled`, the ID of the scheduled run.
     """
 
-    def __init__(self, socket: Path, chat: str, browser_lock: asyncio.Lock) -> None:
+    def __init__(self, socket: Path, chat: str, browser_lock: asyncio.Lock, *, scheduled: bool = False) -> None:
         self.socket = socket
-        self.chat = chat
+        self.hello = {"form_run" if scheduled else "form_chat": chat}
+        # The server removes this file when a request ends, unless the server was killed.
+        self.marker = socket.parent / chat if scheduled else None
         self.browser_lock = browser_lock
         self.page: LivePage | None = None
         # What is left of the agent's browser after the last job: kept, cleared or closed.
@@ -169,7 +173,7 @@ class FormRequests:
             try:
                 async with asyncio.timeout(REPLY_SECONDS):
                     reader, writer = await asyncio.open_unix_connection(self.socket, limit=PRIVATE_LINE_LIMIT)
-                    writer.write(json.dumps({"form_chat": self.chat}).encode() + b"\n")
+                    writer.write(json.dumps(self.hello).encode() + b"\n")
                     await writer.drain()
                     if not json.loads(await reader.readline()).get("ready"):
                         raise ValueError("refused")
@@ -204,6 +208,10 @@ class FormRequests:
             if ending is not None:
                 await ending
             if self.locked:
+                if self.marker is not None:
+                    # The run's time limit must not stay paused.
+                    with suppress(OSError):
+                        self.marker.unlink(missing_ok=True)
                 await self._lost()
 
     async def _lost(self) -> None:

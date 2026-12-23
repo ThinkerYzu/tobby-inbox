@@ -68,12 +68,12 @@ class PrivateCache:
     TabBraid saves request addresses when it exits.
     """
 
-    def __init__(self, state: Path) -> None:
+    def __init__(self, state: Path, prefix: str = "chat-") -> None:
         parent = caches_path(state)
         parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with (parent / LOCK_NAME).open("w") as creating:
             fcntl.flock(creating, fcntl.LOCK_EX)
-            self.path = Path(mkdtemp(prefix="chat-", dir=parent))
+            self.path = Path(mkdtemp(prefix=prefix, dir=parent))
             self._lock = (self.path / LOCK_NAME).open("w")
             fcntl.flock(self._lock, fcntl.LOCK_EX)
 
@@ -86,7 +86,7 @@ class PrivateCache:
 async def cache_cleanup(state: Path) -> AsyncIterator[None]:
     """Delete unused caches at the start, every minute, and at the end, while the server runs.
 
-    Stopping a chat usually kills its tool gateway before the gateway can delete its cache.
+    Stopping an agent usually kills its tool gateway before the gateway can delete its cache.
     """
     async def sweep() -> None:
         while True:

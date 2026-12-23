@@ -23,6 +23,10 @@ NO_RECORD = ("This TabBraid version does not record whether a script was sent in
              "available. Use browser.share.")
 
 
+class BrowserUnavailable(ValueError):
+    """The agent's browser cannot start. The text is safe to show to the agent."""
+
+
 class Browser(Protocol):
     async def call_tool(self, name: str, args: dict) -> types.CallToolResult: ...
 
@@ -58,6 +62,8 @@ class LivePage:
             info = await self._settled(runtime_id) if runtime_id else {"injected": False}
         except TimeoutError as error:
             raise ValueError(UNSETTLED) from error
+        except BrowserUnavailable:
+            raise
         except Exception:
             # The browser died, so there is no page. A new one starts when it is needed.
             with suppress(Exception):

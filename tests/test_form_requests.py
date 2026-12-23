@@ -328,7 +328,7 @@ async def test_claimed_job_closes_the_browser_before_the_lock_opens(origins, end
     async with asyncio.timeout(10), gateway(manager) as forms:
         FakeHolder(manager.requests, lambda job: manager.requests.claim(job.id))
         job_id = (await forms.call("form.request", REQUEST))["job_id"]
-        assert manager.requests.claimed.id == job_id
+        assert manager.requests.main_job.id == job_id
         if end == "agent":
             view = await forms.call("form.cancel", {"job_id": job_id})
         else:

@@ -114,7 +114,10 @@ def schedule_router(require_owner, viewer=None) -> APIRouter:
     def tasks(request: Request):
         cfg = jobs.scheduler_config()
         tasks, running = jobs.task_overview(cfg)
-        waiting = {share.task_id: share.url for share in viewer.logins} if viewer else {}
+        waiting = {job.run.task_id: ("/schedule/notifications", "Form request open")
+                   for job in form_requests() if job.run}
+        if viewer:
+            waiting.update((share.task_id, (share.url, "Waiting for you")) for share in viewer.logins)
         return render(request, cfg, "tasks", tasks=tasks, running=running, waiting=waiting)
 
     @router.get("/counts")

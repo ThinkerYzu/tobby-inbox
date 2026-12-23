@@ -478,6 +478,14 @@ def result(data: dict, *, error: bool = False) -> types.CallToolResult:
     )
 
 
+def uses_browser(name: str, args: dict) -> bool:
+    """Whether a tool call acts on the agent's own browser, so that a form request locks it out."""
+    grants = args.get("grants")
+    if name == "applications.run" and isinstance(grants, dict) and grants.get("browser.authenticated"):
+        return True
+    return name not in APPLICATION_TOOLS or name == "scripts.run"
+
+
 async def app_call(name, args, tools, state, registry, browser, *, share=None, profile_name=None, runtime=None,
                    chat_profile=None, sign_in_allowed=None):
     """Dispatch an advertised application tool after validating its arguments.
@@ -631,8 +639,7 @@ async def serve_child(child, command, profile, database, ready, share, tools, re
                     return result(await forms.call(name, args))
                 except ValueError as error:
                     return result({"error": str(error)}, error=True)
-            authenticated = name == "applications.run" and isinstance(args.get("grants"), dict) and args["grants"].get("browser.authenticated")
-            if share and (authenticated or name not in tools or name in (SHARE_TOOL.name, "scripts.run")):
+            if share and uses_browser(name, args):
                 async with share.lock:
                     if refusal := browser_refusal():
                         return result({"error": refusal}, error=True)

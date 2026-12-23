@@ -4,12 +4,16 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 import json
+import logging
 import os
+from pathlib import Path
 import secrets
 from typing import Protocol
 from urllib.parse import urlsplit
 
 from tobbyinbox.holder_page import BrowserLost
+
+logger = logging.getLogger(__name__)
 
 WAITING, WORKING, QUESTION = "waiting", "working", "question"
 OPEN_STATES = (WAITING, WORKING, QUESTION)
@@ -26,6 +30,7 @@ MAX_URL, MAX_GOAL, MAX_DETAILS, MAX_ANSWER, MAX_MESSAGE = 2048, 1000, 4096, 2000
 SOCKET_LINE_LIMIT = 65536
 # One line on the private socket, which also carries page results. TabBraid keeps those to about 3 MiB.
 PRIVATE_LINE_LIMIT = 16 << 20
+MAIN_BUSY = "A form request is using the browser. Wait for it to end or cancel it in Notifications."
 EXPIRY_VARIABLE = "TOBBYINBOX_FORM_EXPIRY_MINUTES"
 
 
@@ -40,6 +45,29 @@ class Question:
     choices: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class ScheduledRun:
+    """The scheduled run that posts a form request.
+
+    While the file `marker` exists, the run's supervisor stops its time limit and no other task starts.
+    """
+
+    task_id: str
+    task_name: str
+    marker: Path
+    uses_main: bool
+
+    def hold(self, waiting: bool) -> None:
+        """Create or remove the marker. Never raises."""
+        try:
+            if waiting:
+                self.marker.touch()
+            else:
+                self.marker.unlink(missing_ok=True)
+        except OSError:
+            logger.exception("Could not change the time limit of a scheduled run.")
+
+
 @dataclass(eq=False)
 class Job:
     """One form request. Only Mailbox changes it."""
@@ -49,6 +77,8 @@ class Job:
     url: str
     goal: str
     details: dict
+    # Set if a scheduled run posted the job. `chat` is then the run's ID.
+    run: ScheduledRun | None = None
     state: str = WAITING
     profile: str | None = None
     question: Question | None = None
@@ -73,6 +103,10 @@ class Job:
     @property
     def claimed(self) -> bool:
         return self.state in (WORKING, QUESTION)
+
+    @property
+    def uses_main(self) -> bool:
+        return self.run is None or self.run.uses_main
 
     async def cleaned(self) -> None:
         """Wait until the browser of an ended job is deleted, or for the agent's own, cleared or closed.
@@ -147,23 +181,28 @@ class Mailbox:
         return [job for job in list(self.jobs.values()) if job.open]
 
     @property
-    def claimed(self) -> Job | None:
-        """The job a Holder is working on in the Main profile's browser."""
-        return next((job for job in self.open_jobs if job.claimed), None)
+    def main_job(self) -> Job | None:
+        """The job that keeps other chats and the Browser tab off the Main profile.
+
+        A chat's job does so once a Holder has claimed it. One of a scheduled run on Main does so
+        from the start, because cancelling it would not make the run give up the profile.
+        """
+        return next((job for job in self.open_jobs if job.uses_main and (job.claimed or job.run)), None)
 
     def open_job(self, chat: str) -> Job | None:
         return next((job for job in self.open_jobs if job.chat == chat), None)
 
-    # Agent side. `chat` is the chat session asking, and a job of another chat looks unknown.
+    # Agent side. `chat` is the chat session or scheduled run asking. A job of another one looks unknown.
 
     def request(
         self, chat: str, url: str, goal: str, details: dict, agent_browser: PageAccess | None = None,
+        run: ScheduledRun | None = None,
     ) -> Job:
         """Post a waiting job and offer it to the attached Holder."""
         check_request(url, goal, details)
         if current := self.open_job(chat):
             raise RequestError(f"Form request {current.id} is still open. Wait for it or cancel it first.")
-        job = Job(secrets.token_hex(8), chat, url, goal, details, agent_browser=agent_browser)
+        job = Job(secrets.token_hex(8), chat, url, goal, details, run, agent_browser=agent_browser)
         self.jobs[job.id] = job
         if self.expiry_seconds is not None:
             job.expiry = asyncio.get_running_loop().call_later(self.expiry_seconds, self._expire, job)
@@ -205,17 +244,19 @@ class Mailbox:
     def release_main(self) -> None:
         """Free the Main profile for another chat or the Browser tab.
 
-        Cancels the waiting jobs. Raises RequestError, changing nothing, if a Holder has claimed one.
+        Cancels the waiting jobs of chats. Raises RequestError, changing nothing, if `main_job` holds it.
         """
-        if self.claimed:
-            raise RequestError("A form request is being filled in. Wait for it to end or cancel it in Notifications.")
+        if self.main_job:
+            raise RequestError(MAIN_BUSY)
         for job in self.open_jobs:
-            self._end(job, "cancelled", "Another chat or the Browser tab took over the browser.")
+            if job.uses_main:
+                self._end(job, "cancelled", "Another chat or the Browser tab took over the browser.")
 
     def gateway_lost(self, job: Job) -> None:
-        """End a job because the process that owns its chat's browser has gone."""
+        """End a job because the process that owns its agent's browser has gone."""
         if job.open:
-            self._end(job, "failed" if job.claimed else "cancelled", "The chat's browser connection ended.")
+            owner = "scheduled run" if job.run else "chat"
+            self._end(job, "failed" if job.claimed else "cancelled", f"The {owner}'s browser connection ended.")
 
     # Holder side.
 
@@ -324,7 +365,7 @@ class Mailbox:
     def browser_lost(self, job: Job) -> None:
         """Fail a job because the browser its Holder works in is gone."""
         if job.open:
-            owner = "temporary" if job.profile == TEMPORARY_PROFILE else "chat's"
+            owner = "temporary" if job.profile == TEMPORARY_PROFILE else "scheduled run's" if job.run else "chat's"
             self._end(job, "failed", f"The {owner} browser could not open the page or stopped.")
 
     def _expire(self, job: Job) -> None:
@@ -353,6 +394,9 @@ class Mailbox:
             del self.jobs[key]
 
     def _changed(self, job: Job) -> None:
+        if job.run:
+            # Answering a question is the agent's own work, so its time counts.
+            job.run.hold(job.state in (WAITING, WORKING))
         job.changed.set()
         job.changed = asyncio.Event()
         if self.holder is not None:
@@ -418,12 +462,12 @@ class AgentBrowser:
 
 async def serve_gateway(
     mailbox: Mailbox, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, chat: str,
-    check_browser: Callable[[], None],
+    check_browser: Callable[[], None], run: ScheduledRun | None = None,
 ) -> None:
-    """Serve one chat gateway's form requests until it disconnects, then end its open job.
+    """Serve one agent gateway's form requests until it disconnects, then end its open job.
 
     Requests carry an `id` that the reply repeats, because form.cancel must work while form.wait
-    is pending. `check_browser` raises RuntimeError when the owner has the chat's browser.
+    is pending. `check_browser` raises RuntimeError when the owner has the agent's browser.
     When a job ends, the gateway gets an `ended` event, always after the reply that named the job,
     and answers it with `cleaned`. It has one job at a time, so `page_reply` and `cleaned` are
     about the latest one.
@@ -440,7 +484,7 @@ async def serve_gateway(
         if action == "request":
             check_browser()
             browser = AgentBrowser(send, lambda: mailbox.browser_lost(job))
-            job = mailbox.request(chat, message["url"], message["goal"], message["details"], browser)
+            job = mailbox.request(chat, message["url"], message["goal"], message["details"], browser, run)
             posted.append(job)
             return job
         if action == "wait":

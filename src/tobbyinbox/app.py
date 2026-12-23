@@ -43,10 +43,11 @@ viewer = ViewerManager()
 
 
 def require_chat_profile(session: str) -> None:
-    claimed = viewer.requests.claimed
-    if claimed and claimed.chat != session:
+    job = viewer.requests.main_job
+    if job and job.chat != session:
+        owner = "A scheduled task's form request is open. " if job.run else "Another chat's form request is being filled in. "
         raise SubmitRejected(
-            "The browser profile is in use. Another chat's form request is being filled in. "
+            f"The browser profile is in use. {owner}"
             "Please wait for it to end or cancel it in Notifications."
         )
     if viewer.holds_main:
@@ -70,9 +71,8 @@ async def chat_opening(topic: str, session: str) -> str | None:
     if topic != CHAT_TOPIC:
         return None
     await viewer.wait_for_close()
-    if viewer.holds_main:
-        return None
     try:
+        require_chat_profile(session)
         await chat.host.handoff_profile((topic, session), preserve_current=True)
     except SubmitRejected:
         return None

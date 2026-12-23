@@ -27,7 +27,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from tobbyinbox.browser import profile_path, tabbraid_command
-from tobbyinbox.mailbox import PRIVATE_LINE_LIMIT, Mailbox, serve_gateway
+from tobbyinbox.mailbox import MAIN_BUSY, PRIVATE_LINE_LIMIT, Mailbox, ScheduledRun, serve_gateway
 
 
 logger = logging.getLogger(__name__)
@@ -175,8 +175,8 @@ class ViewerManager:
     def holds_main(self) -> bool:
         """Whether every chat must stay off the Main profile, for a page the owner has or was asked to open.
 
-        A claimed form request holds Main too, but its own chat may go on, so callers check
-        `requests.claimed` separately. A scheduled task with its own profile leaves Main free,
+        A form request can hold Main too, but its own chat may go on, so callers check
+        `requests.main_job` separately. A scheduled task with its own profile leaves Main free,
         even while its page is open.
         """
         own_page = self.shared is not None and not self.shared.uses_main
@@ -198,6 +198,9 @@ class ViewerManager:
                 try:
                     yield
                 finally:
+                    # A scheduled run would be stopped if its marker were still there without the socket.
+                    for job in self.requests.open_jobs:
+                        self.requests.gateway_lost(job)
                     os.environ.pop("TOBBY_LOGIN_SOCKET", None)
                     self.share_socket = None
                     if self.shared:
@@ -214,6 +217,11 @@ class ViewerManager:
                     request = json.loads(await reader.readline())
                 if isinstance(request, dict) and isinstance(request.get("form_chat"), str):
                     await serve_gateway(self.requests, reader, writer, request["form_chat"], self._check_form_browser)
+                    return
+                if isinstance(request, dict) and "form_run" in request:
+                    run = self._scheduled_run(request["form_run"])
+                    await serve_gateway(self.requests, reader, writer, request["form_run"],
+                                        lambda: self._check_run_browser(run), run)
                     return
                 instructions = share_instructions(request)
                 upstream, token = viewer_endpoint(request["viewer_url"])
@@ -258,7 +266,15 @@ class ViewerManager:
         if self.holds_main:
             raise ProfileBusy("The user has the browser. Post the request after they click Done or close it.")
 
-    def register_login(self, share, run_id):
+    def _check_run_browser(self, run: ScheduledRun) -> None:
+        """Refuse a scheduled run's form request if its browser is not free for a Holder."""
+        if any(share.login == run.marker for share in self.logins):
+            raise ProfileBusy("The owner has this browser. Post the request after they click Done.")
+        if run.uses_main:
+            self._check_form_browser()
+
+    def _scheduled_run(self, run_id: str) -> ScheduledRun:
+        """Look up an active run and its marker file. Raises ValueError if there is no such run."""
         from ai_crontab import core
         from tobbyinbox.scheduling import own_profile_paths, scheduler_config
 
@@ -270,11 +286,18 @@ class ViewerManager:
             if not run:
                 raise ValueError("Inactive run")
             task = core.resolve(store, run.task_id)
-            share.task_id = task.id
-            share.login = self.share_socket.parent / run_id
-            share.uses_main = task.id not in own_profile_paths(cfg)
-            share.login.touch()
-            share.note_id = core.notify(store, task.id, run_id, f"Browser action needed for {task.name}",
+        return ScheduledRun(task.id, task.name, self.share_socket.parent / run_id,
+                            uses_main=task.id not in own_profile_paths(cfg))
+
+    def register_login(self, share, run_id):
+        from ai_crontab import core
+        from tobbyinbox.scheduling import scheduler_config
+
+        run = self._scheduled_run(run_id)
+        share.task_id, share.login, share.uses_main = run.task_id, run.marker, run.uses_main
+        share.login.touch()
+        with core.open_store(scheduler_config()) as store:
+            share.note_id = core.notify(store, run.task_id, run_id, f"Browser action needed for {run.task_name}",
                                         "Open the task's browser to complete the requested step. Later tasks are pending.")
 
     def _share_command(self, share: SharedViewer, request: dict) -> dict:
@@ -301,7 +324,7 @@ class ViewerManager:
     def reopen_share(self, share: SharedViewer) -> None:
         if self.shared is share:
             return
-        if self.requests.open_jobs:
+        if any(job.uses_main for job in self.requests.open_jobs):
             raise ProfileBusy("A form request is using this page. Try again when it ends, or cancel it in Notifications.")
         if share.agent_busy:
             raise ProfileBusy("The assistant is using this page. Try again when its browser action finishes.")
@@ -375,8 +398,8 @@ class ViewerManager:
         async with self._lock:
             if self.current:
                 raise ProfileBusy("The browser is already open.")
-            if self.requests.claimed:
-                raise ProfileBusy("A form request is being filled in. Wait for it to end or cancel it in Notifications.")
+            if self.requests.main_job:
+                raise ProfileBusy(MAIN_BUSY)
             self._starting = True
             process = None
             try:

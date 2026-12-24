@@ -110,6 +110,8 @@ python -m pip install -e '.[test]'
 python -m pytest
 ```
 
+To run the tests in parallel, add the number of processes, for example `python -m pytest -n 8`.
+
 <a id="install-browser-and-chat-support"></a>
 
 ## Install TabBraid for Python

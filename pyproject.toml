@@ -38,6 +38,7 @@ browser = ["tabbraid==0.1.5"]
 test = [
     "anyio>=4,<5",
     "pytest>=8,<10",
+    "pytest-xdist>=3.6,<4",
 ]
 
 [tool.setuptools.packages.find]

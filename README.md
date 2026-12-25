@@ -135,6 +135,8 @@ You can also download the Linux wheel from the [TabBraid 0.1.5 release](https://
 
 The app finds `tabbraid` on PATH. To use a custom installation, set `TOBBYINBOX_TABBRAID` to its executable. The tests that need the `tabbraid` command are skipped when it is not on PATH.
 
+A TabBraid newer than 0.1.5 can keep a page visible while the assistant uses it and nobody is viewing it (`--mcp-keep-visible`). TobbyInbox turns this on when TabBraid has it. With 0.1.5, such a page counts as hidden 5 seconds after a navigation and its timers slow down, which can disturb some sites.
+
 <a id="embedded-browser-sign-in"></a>
 
 ## Embedded browser

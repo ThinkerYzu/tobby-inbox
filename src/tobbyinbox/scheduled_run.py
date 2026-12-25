@@ -18,7 +18,7 @@ from mcp.client.stdio import stdio_client
 from r2d2box import AgentConfig, AgentProxy
 
 from tobbyinbox.browser import (
-    codex_args, opencode_args, profile_path, tabbraid_command, write_opencode_config,
+    browser_args, codex_args, opencode_args, profile_path, tabbraid_command, write_opencode_config,
 )
 
 from tobbyinbox.scheduling import APPLICATION_JOB_PREFIX, ApplicationJob, BrowserJob, control_task, own_profile_paths
@@ -33,7 +33,7 @@ async def browser_result(state: Path, job: BrowserJob, run_id: str) -> str:
     script = ScriptRegistry(state / "scripts.sqlite3").get(job.name, job.revision)
     profile = state / "profiles" / job.profile
     browser = StdioServerParameters(
-        command=job.command, args=["--mcp-stdio", "--profile", str(profile)],
+        command=job.command, args=await browser_args(job.command, profile),
     )
 
     with TemporaryFile(mode="w+") as log:

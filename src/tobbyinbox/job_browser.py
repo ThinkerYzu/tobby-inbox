@@ -13,7 +13,7 @@ import anyio
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from tobbyinbox.browser import tabbraid_command
+from tobbyinbox.browser import browser_args, tabbraid_command
 from tobbyinbox.browser_cache import delete_directory
 from tobbyinbox.holder_page import CALL_SECONDS, OPEN_SECONDS, BrowserLost, HolderPage
 from tobbyinbox.mailbox import Mailbox
@@ -62,15 +62,16 @@ class JobBrowser:
             raise BrowserLost from None
 
     async def _run(self) -> None:
-        server = StdioServerParameters(
-            command=tabbraid_command(), args=["--mcp-stdio", "--profile", str(self._directory / "profile")],
-            # Fetched pages and request addresses go to the cache, so it must go with the profile.
-            env={"XDG_CACHE_HOME": str(self._directory / "cache")},
-        )
+        command = tabbraid_command()
         try:
             # Cancelling the scope, unlike cancelling the task, lets stdio_client stop the process first.
             # TabBraid prints its viewer's access token on stderr.
             with self._scope, open(os.devnull, "w") as discarded:
+                server = StdioServerParameters(
+                    command=command, args=await browser_args(command, self._directory / "profile"),
+                    # Fetched pages and request addresses go to the cache, so it must go with the profile.
+                    env={"XDG_CACHE_HOME": str(self._directory / "cache")},
+                )
                 async with stdio_client(server, errlog=discarded) as streams, ClientSession(*streams) as session:
                     with anyio.fail_after(OPEN_SECONDS):
                         await session.initialize()

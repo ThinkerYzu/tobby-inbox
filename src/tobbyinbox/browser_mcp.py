@@ -19,6 +19,7 @@ from mcp.server.stdio import stdio_server
 
 from tobbyinbox import scheduling as jobs
 from tobbyinbox.application_runtime import ApplicationRuntime
+from tobbyinbox.browser import browser_args
 from tobbyinbox.browser_cache import PrivateCache
 from tobbyinbox.browser_share import BrowserShare, share_tools
 from tobbyinbox.form_tools import FORM_TOOLS, FormRequests
@@ -543,7 +544,7 @@ async def serve(
     if forms:
         tools = {**tools, **FORM_TOOLS}
     registry = ScriptRegistry(database)
-    child = StdioServerParameters(command=command, args=["--mcp-stdio", "--profile", str(profile)])
+    child = StdioServerParameters(command=command, args=await browser_args(command, profile))
     await serve_child(child, command, profile, database, ready, share, tools, registry, forms)
 
 

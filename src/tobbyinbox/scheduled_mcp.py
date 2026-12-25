@@ -13,6 +13,7 @@ from mcp.server.stdio import stdio_server
 
 from tobbyinbox import scheduling as jobs
 from tobbyinbox.application_runtime import ApplicationRuntime
+from tobbyinbox.browser import browser_args
 from tobbyinbox.browser_cache import PrivateCache
 from tobbyinbox.browser_mcp import (
     APPLICATION_SCRIPT_TOOLS, GUIDE_TOOL, LIBRARY_TOOLS, SCRIPT_TOOLS, SHARE_TOOL, TASK_TOOLS, TODO_TOOLS, app_call, result,
@@ -56,7 +57,7 @@ FORMS_UNAVAILABLE = ("Form requests are unavailable in this run, because TobbyIn
 
 @asynccontextmanager
 async def connection(command: str, profile: Path, cache: Path | None = None):
-    params = StdioServerParameters(command=command, args=["--mcp-stdio", "--profile", str(profile)],
+    params = StdioServerParameters(command=command, args=await browser_args(command, profile),
                                    env={"XDG_CACHE_HOME": str(cache)} if cache else None)
     with TemporaryFile(mode="w+") as log:
         try:

@@ -1,5 +1,6 @@
 """Configure an interactive agent with the shared TabBraid profile."""
 
+import asyncio
 from dataclasses import dataclass
 import hashlib
 import json
@@ -15,6 +16,9 @@ from tobbyinbox.library import USER_PROFILE
 
 
 AGENTS = ("claude", "opencode", "codex")
+
+# Keeps a page visible to its site while page tools are used on it, also when nobody is viewing it.
+KEEP_VISIBLE = "--mcp-keep-visible"
 
 # Passed to every Codex process. The Flatpak launcher keeps its own copy, because
 # the regular bundle runs a published wheel that may predate this one.
@@ -54,6 +58,38 @@ def profile_path(topic: str = "inbox", session: str = "main") -> Path:
 
 def tabbraid_command() -> str:
     return os.environ.get("TOBBYINBOX_TABBRAID", "tabbraid")
+
+
+async def browser_args(command: str, profile: Path) -> list[str]:
+    """Return the arguments that start TabBraid for page tools on this profile.
+
+    Without the keep-visible option, TabBraid hides a page 5 seconds after a navigation if nobody is
+    viewing it, and slows its timers. A TabBraid that lacks the option, such as 0.1.5, would refuse
+    to start with it, so its help text is checked each time.
+    """
+    args = ["--mcp-stdio", "--profile", str(profile)]
+    if KEEP_VISIBLE.encode() in await _help_text(command):
+        args.append(KEEP_VISIBLE)
+    return args
+
+
+async def _help_text(command: str) -> bytes:
+    """Return what `command --help` prints, or nothing if it fails. Starting it reports the reason."""
+    try:
+        process = await asyncio.create_subprocess_exec(
+            command, "--help", stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL)
+    except OSError:
+        return b""
+    try:
+        async with asyncio.timeout(10):
+            return (await process.communicate())[0]
+    except TimeoutError:
+        return b""
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
 
 
 def agent_config(topic: str, session: str, *, viewer_socket: Path | None = None) -> BrowserAgentConfig:

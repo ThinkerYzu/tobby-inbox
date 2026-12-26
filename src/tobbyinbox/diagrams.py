@@ -64,7 +64,8 @@ def static_svg(source: str) -> str:
     if root.tag != "svg":
         raise ValueError
     root.set("xmlns", SVG_NS)
-    label = root.findtext("title") or root.get("aria-label") or "Diagram"
+    label = (root.findtext("title") or root.get("aria-label")
+             or root.findtext("desc", "").strip() or "Diagram")
     data = base64.b64encode(ET.tostring(root, encoding="utf-8")).decode()
     return f'<img class="library-diagram" alt="{escape(label)}" src="data:image/svg+xml;base64,{data}">'
 

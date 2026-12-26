@@ -203,6 +203,22 @@ def test_static_svg_is_an_image_and_code_examples_stay_literal():
     assert "&lt;svg" in markdown.render(f"```svg\n{source}\n```")
 
 
+@pytest.mark.parametrize("source, alt", [
+    ('<svg aria-label="Label"><desc>Text</desc><title>Title</title></svg>', "Title"),
+    ('<svg aria-label="Label"><desc>Text</desc></svg>', "Label"),
+    ('<svg><desc>\n  Text\n</desc></svg>', "Text"),
+    ('<svg><desc> </desc></svg>', "Diagram"),
+    ('<svg><desc/></svg>', "Diagram"),
+    ('<svg><g><desc>Part</desc></g></svg>', "Diagram"),
+    ('<svg></svg>', "Diagram"),
+    ('<svg><desc>"A" &lt; B &amp; C</desc></svg>', "&quot;A&quot; &lt; B &amp; C"),
+])
+def test_svg_alt_text_comes_from_the_first_source_present(source, alt):
+    from tobbyinbox.diagrams import static_svg
+
+    assert f' alt="{alt}" src=' in static_svg(source)
+
+
 @pytest.mark.parametrize("source", [
     '<svg onload="run()"></svg>',
     '<svg><script>run()</script></svg>',

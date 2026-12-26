@@ -1,0 +1,22 @@
+{% extends "workspace.html" %}
+{% set active_tab = "account" %}
+{% block title %}Account · TobbyInbox{% endblock %}
+{% block content %}
+  <h1>Account</h1>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if since %}
+    <p>This browser signed in on <time datetime="{{ since.isoformat(timespec='seconds') }}">{{ since.strftime("%Y-%m-%d %H:%M %Z") }}</time>.</p>
+  {% else %}
+    <p>This request used HTTP Basic, so it has no sign-in of its own.</p>
+  {% endif %}
+  <form method="post" action="/sign-out">
+    <button>Sign out</button>
+  </form>
+  <h2>Other devices</h2>
+  <p>{% if others == 0 %}No other browser is{% elif others == 1 %}1 other browser is{% else %}{{ others }} other browsers are{% endif %} signed in.</p>
+  <form method="post" action="/sign-out-others">
+    <button>Sign out other devices</button>
+  </form>
+  <p>Signing out also closes open pages. A running chat turn or scheduled task continues.
+    Scripts that use the access token are not signed out. To stop them, start TobbyInbox with another token.</p>
+{% endblock %}

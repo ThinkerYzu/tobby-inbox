@@ -1,12 +1,14 @@
 """The sign-in page and browser sessions: DESIGN.md, "Tests for sign-in and sessions"."""
 
+import asyncio
 import base64
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 import hmac
 import json
 import os
 import re
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -18,7 +20,11 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 from r2d2box import Turn
-from websockets.exceptions import InvalidStatus
+from starlette.responses import StreamingResponse
+from starlette.websockets import WebSocket
+import uvicorn
+from websockets.asyncio.client import connect as connect_async
+from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import connect
 
 from tobbyinbox import web_access
@@ -494,6 +500,247 @@ async def test_two_viewers_on_one_host_work_side_by_side(tmp_path, monkeypatch):
                 reply = await client.get("/api/poll", headers={"X-Viewer-Token": token})
                 assert (reply.status_code, reply.text) == (200, name)
         server.shutdown()
+
+
+class WaitingViewer:
+    """A TabBraid viewer that never finishes a reply. `open` holds the connections it serves."""
+
+    def __init__(self):
+        self.open = []
+
+    async def __call__(self, scope, receive, send):
+        name = scope["path"]
+        self.open.append(name)
+        try:
+            if scope["type"] == "websocket":
+                websocket = WebSocket(scope, receive, send)
+                await websocket.accept()
+                async for text in websocket.iter_text():
+                    await websocket.send_text(text)
+            elif name == "/api/poll":
+                while (await receive())["type"] != "http.disconnect":
+                    pass
+            else:
+                async def endless():
+                    while True:
+                        yield b"frame"
+                        await asyncio.sleep(0.01)
+
+                await StreamingResponse(endless())(scope, receive, send)
+        finally:
+            self.open.remove(name)
+
+
+@asynccontextmanager
+async def serving(application, *sockets):
+    listener = uvicorn.Server(uvicorn.Config(
+        application, ws="websockets-sansio", lifespan="off", log_level="warning", timeout_graceful_shutdown=1))
+    task = asyncio.create_task(listener.serve(sockets=list(sockets)))
+    try:
+        async with asyncio.timeout(10):
+            while not listener.started:
+                await asyncio.sleep(0.01)
+        yield
+    finally:
+        listener.should_exit = True
+        await task
+
+
+def listen():
+    listener = socket.create_server(("127.0.0.1", 0))
+    return listener, f"http://127.0.0.1:{listener.getsockname()[1]}"
+
+
+class OpenBrowser:
+    """A signed-in browser that keeps each kind of connection open."""
+
+    def __init__(self, origin, viewer_origin):
+        self.origin, self.viewer_origin = origin, viewer_origin
+        self.client = httpx.AsyncClient(headers=PAGE, timeout=10)
+
+    def cookies(self):
+        return {"Cookie": "; ".join(f"{name}={value}" for name, value in self.client.cookies.items())}
+
+    def connect(self, origin, path, **options):
+        return connect_async(origin.replace("http", "ws", 1) + path, origin=origin, additional_headers=self.cookies(),
+                             user_agent_header=BROWSER["User-Agent"], proxy=None, **options)
+
+    async def open(self):
+        assert (await self.client.post(
+            self.origin + "/sign-in", data=form(), headers={"Origin": self.origin})).status_code == 303
+        page = await self.client.get(self.origin + "/browser")
+        self.token = re.search(r"token=([\w-]+)", page.text)[1]
+        # The gateway sets this cookie when the viewer page opens.
+        self.client.cookies.set(sessions.cookie_name("viewer"), self.token, domain="127.0.0.1")
+
+        self.chat = await self.connect(self.origin, "/chat/ws")
+        self.workspace = await self.connect(self.origin, "/chat/ws", subprotocols=["tobbyinbox.workspace.v1"])
+        for number, name in enumerate(("chat", "viewer")):
+            await self.workspace.send(json.dumps({"channel": name, "id": number, "event": "open", "token": self.token}))
+            assert json.loads(await self.workspace.recv()) == {"channel": name, "id": number, "event": "open"}
+        self.viewer = await self.connect(self.viewer_origin, f"/api/ws?token={self.token}")
+        await self.viewer.send("ping")
+        assert await self.viewer.recv() == "ping"
+        self.poll = asyncio.create_task(self.client.get(
+            self.viewer_origin + "/api/poll", headers={"X-Viewer-Token": self.token}))
+        self.media = await self.client.send(
+            self.client.build_request("GET", self.viewer_origin + "/media/video"), stream=True)
+        self.frames = self.media.aiter_raw()
+        assert (await anext(self.frames)).startswith(b"frame")
+
+    async def expect_open(self):
+        await self.viewer.send("still here")
+        assert await self.viewer.recv() == "still here"
+        await self.workspace.send(json.dumps({"channel": "viewer", "id": 1, "event": "message", "data": "hello"}))
+        assert json.loads(await self.workspace.recv())["data"] == "hello"
+        assert await anext(self.frames)
+        await (await self.chat.ping())
+        assert not self.poll.done()
+        assert (await self.client.get(self.origin + "/account")).status_code == 200
+
+    async def expect_closed(self):
+        async with asyncio.timeout(5):
+            for websocket in (self.chat, self.workspace, self.viewer):
+                with pytest.raises(ConnectionClosed) as closed:
+                    while True:
+                        await websocket.recv()
+                assert closed.value.rcvd.code == 1008
+            assert (await self.poll).status_code == 401
+            with pytest.raises(httpx.RemoteProtocolError):
+                async for _ in self.frames:
+                    pass
+
+    async def expect_refused(self, cookies):
+        """Try the cookies and the viewer token of the ended session again."""
+        self.client.cookies = cookies
+        headers = {"Accept": "*/*", "X-Viewer-Token": self.token}
+        for url, status in (
+            (self.origin + "/account", 401), (self.origin + "/chat/sessions/inbox", 401),
+            (self.viewer_origin + "/?token=" + self.token, 403), (self.viewer_origin + "/api/poll", 403),
+            (self.viewer_origin + "/media/video", 403),
+        ):
+            assert (await self.client.get(url, headers=headers)).status_code == status, url
+        for origin, path, options in (
+            (self.origin, "/chat/ws", {}), (self.origin, "/chat/ws", {"subprotocols": ["tobbyinbox.workspace.v1"]}),
+            (self.viewer_origin, f"/api/ws?token={self.token}", {}),
+        ):
+            with pytest.raises(InvalidStatus):
+                await self.connect(origin, path, **options)
+
+
+@asynccontextmanager
+async def open_browsers(monkeypatch, count):
+    """Serve the app with an open viewer to browsers that use every kind of connection."""
+    (app_socket, origin), (viewer_socket, viewer_origin), (upstream_socket, upstream_origin) = (listen() for _ in range(3))
+    monkeypatch.setenv("TOBBYINBOX_APP_ORIGIN", origin)
+    monkeypatch.setenv("TOBBYINBOX_VIEWER_ORIGIN", viewer_origin)
+    monkeypatch.setattr(viewer, "_session", ViewerSession(
+        SimpleNamespace(returncode=None), upstream_origin, "upstream", "lease"))
+    upstream = WaitingViewer()
+    async with serving(upstream, upstream_socket), serving(app, app_socket, viewer_socket):
+        browsers = [OpenBrowser(origin, viewer_origin) for _ in range(count)]
+        try:
+            for one in browsers:
+                await one.open()
+            yield upstream, *browsers
+        finally:
+            for one in browsers:
+                await one.client.aclose()
+
+
+async def expect_viewer_connections(upstream, browsers):
+    """The app must also end its own connections to TabBraid."""
+    expected = sorted(["/api/ws", "/api/ws", "/api/poll", "/media/video"] * browsers)
+    async with asyncio.timeout(5):
+        while sorted(upstream.open) != expected:
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.anyio
+async def test_sign_out_ends_open_connections_and_stays_after_a_restart(state, monkeypatch):
+    async with open_browsers(monkeypatch, 2) as (upstream, phone, laptop):
+        await expect_viewer_connections(upstream, 2)
+        cookies = [httpx.Cookies(one.client.cookies) for one in (phone, laptop)]
+        page = await laptop.client.get(laptop.origin + "/account")
+        assert "1 other browser is" in page.text and "This browser signed in on" in page.text
+
+        post = {"Origin": laptop.origin}
+        done = await laptop.client.post(laptop.origin + "/sign-out-others", headers=post)
+        assert done.status_code == 303 and done.headers["Location"] == "/account"
+        await phone.expect_closed()
+        await phone.expect_refused(cookies[0])
+        await laptop.expect_open()
+        await expect_viewer_connections(upstream, 1)
+        assert "No other browser is" in (await laptop.client.get(laptop.origin + "/account")).text
+
+        done = await laptop.client.post(laptop.origin + "/sign-out", headers=post)
+        assert done.status_code == 303 and done.headers["Location"] == "/sign-in"
+        assert sessions.cookie_name("session") not in laptop.client.cookies
+        await laptop.expect_closed()
+        await laptop.expect_refused(cookies[1])
+        await expect_viewer_connections(upstream, 0)
+    assert not sessions._connections
+
+    restarted = WebSessions()
+    with restarted.opened(state, *OWNER):
+        for jar in cookies:
+            assert restarted.find(jar[sessions.cookie_name("session")]) is None
+
+
+@pytest.mark.anyio
+async def test_expiry_and_a_new_sign_in_end_open_connections(state, clock, monkeypatch):
+    monkeypatch.setattr(web_access, "SWEEP_SECONDS", 0.05)
+    async with open_browsers(monkeypatch, 2) as (_, phone, laptop), sessions.sweeping():
+        # A new sign-in in the same browser replaces its session.
+        await phone.client.post(phone.origin + "/sign-in", data=form(), headers={"Origin": phone.origin})
+        await phone.expect_closed()
+        await laptop.expect_open()
+        clock.now += 30 * DAY
+        await laptop.expect_closed()
+    assert sessions._db.execute("SELECT count(*) FROM sessions").fetchone() == (0,)
+
+
+@pytest.mark.anyio
+async def test_sign_out_needs_the_apps_origin_and_no_session(state):
+    async with browser() as client, browser(headers={}, auth=OWNER) as script:
+        await sign_in(client)
+        for path in ("/sign-out", "/sign-out-others"):
+            for headers in ({}, {"Origin": "http://other.example"}):
+                assert (await client.post(path, headers=headers)).status_code == 403
+            assert (await client.get(path)).status_code == 405
+        assert (await client.get("/account")).status_code == 200
+        async with browser() as signed_out:
+            assert (await signed_out.post("/sign-out", headers={"Origin": ORIGIN})).headers["Location"] == "/sign-in"
+            refused = await signed_out.post("/sign-out-others", headers={"Origin": ORIGIN})
+            assert urlsplit(refused.headers["Location"]).path == "/sign-in"
+        assert (await client.get("/account")).status_code == 200
+
+        # A script has no session of its own, so it ends all of them and goes on.
+        assert "HTTP Basic" in (await script.get("/account")).text
+        assert (await script.post("/sign-out-others", headers={"Origin": ORIGIN})).status_code == 303
+        assert (await client.get("/account")).status_code == 303
+        assert (await script.get("/account")).status_code == 200
+
+
+@pytest.mark.anyio
+async def test_sign_out_that_cannot_be_saved_holds_and_is_reported(state):
+    async with browser() as one, browser() as two, browser() as three:
+        for client in (one, two, three):
+            await sign_in(client)
+        cookies = dict(one.cookies)
+        sessions._db.execute("PRAGMA query_only = 1")
+        failed = await one.post("/sign-out", headers={"Origin": ORIGIN})
+        assert failed.status_code == 503 and "could not be saved" in failed.text and not one.cookies
+        failed = await two.post("/sign-out-others", headers={"Origin": ORIGIN})
+        assert failed.status_code == 503 and "could not be saved" in failed.text and "No other browser is" in failed.text
+        assert (await two.get("/account")).status_code == 200
+        assert (await three.get("/account")).status_code == 303
+        async with browser(cookies=cookies) as copy:
+            assert (await copy.get("/account")).status_code == 303
+        # The next sweep saves it.
+        sessions._db.execute("PRAGMA query_only = 0")
+        sessions.sweep()
+        assert sessions._db.execute("SELECT count(*) FROM sessions").fetchone() == (1,)
 
 
 # Starts the server as the Flatpak launcher does when it generated the token.

@@ -22,6 +22,7 @@
   <header class="workspace-header">
     <div class="workspace-brand">
       {% if active_tab == "chat" %}<h1>TobbyInbox</h1>{% else %}<a href="/">TobbyInbox</a>{% endif %}
+      <a class="account-link" href="/account"{% if active_tab == "account" %} aria-current="page"{% endif %}>Account</a>
     </div>
     <nav class="workspace-tabs" aria-label="Workspace">
       {% for key, href, label in (

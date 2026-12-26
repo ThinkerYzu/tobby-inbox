@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 from starlette.datastructures import Headers
-from starlette.requests import Request
+from starlette.requests import HTTPConnection, Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocket, WebSocketDisconnect, WebSocketState
@@ -559,11 +559,23 @@ class ViewerGateway:
             await self.app(scope, receive, send)
             return
 
-        if scope["type"] == "websocket":
-            await self.websocket(WebSocket(scope, receive, send), origins)
-        else:
-            response = await self.http(Request(scope, receive), origins)
-            await response(scope, receive, send)
+        async def serve(scope: Scope, receive: Receive, send: Send) -> None:
+            if scope["type"] == "websocket":
+                await self.websocket(WebSocket(scope, receive, send), origins)
+            else:
+                response = await self.http(Request(scope, receive), origins)
+                await response(scope, receive, send)
+
+        # An unknown token belongs to no browser session. The checks in `serve` refuse it.
+        session = self.manager.current
+        access = session.token_access(self.credential(HTTPConnection(scope), origins)) if session else None
+        await self.sessions.run_until_ended(access or SCRIPT, serve, scope, receive, send)
+
+    def credential(self, connection: HTTPConnection, origins: ViewerOrigins) -> str:
+        """Return the viewer token of a request: in the address when the viewer opens, then in its cookie."""
+        if connection.scope.get("method") == "GET" and connection.url.path == "/":
+            return connection.query_params.get("token", "")
+        return connection.cookies.get(self.cookie_name(origins), "")
 
     async def http(self, request: Request, origins: ViewerOrigins) -> Response:
         session = self.manager.current
@@ -571,9 +583,7 @@ class ViewerGateway:
         if not session or str(request.base_url).rstrip("/") != origins.viewer:
             return JSONResponse({"detail": "Viewer unavailable."}, status_code=404)
         opening = request.method == "GET" and path == "/"
-        credential = (
-            request.query_params.get("token", "") if opening else request.cookies.get(self.cookie_name(origins), "")
-        )
+        credential = self.credential(request, origins)
         origin = request.headers.get("origin")
         if (
             not self.allows(session, credential)
@@ -619,6 +629,10 @@ class ViewerGateway:
         except httpx.HTTPError:
             await client.aclose()
             return JSONResponse({"detail": "TabBraid viewer disconnected."}, status_code=502)
+        except asyncio.CancelledError:
+            # The browser session ended while the viewer was waiting for news.
+            await client.aclose()
+            raise
 
         outgoing = {
             key: value for key, value in upstream.headers.items()
@@ -665,7 +679,7 @@ class ViewerGateway:
     async def websocket(self, websocket: WebSocket, origins: ViewerOrigins) -> None:
         session = self.manager.current
         scheme = "https" if websocket.url.scheme == "wss" else "http"
-        credential = websocket.cookies.get(self.cookie_name(origins), "")
+        credential = self.credential(websocket, origins)
         if (
             not session
             or websocket.url.path != "/api/ws"

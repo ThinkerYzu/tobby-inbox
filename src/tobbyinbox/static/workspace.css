@@ -54,6 +54,24 @@ body {
   text-decoration: none;
 }
 
+.workspace-brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.workspace-brand .account-link {
+  /* Large enough to touch, without a higher header. */
+  margin-block: -.75rem;
+  padding: .75rem 0 .75rem 1rem;
+  color: var(--muted);
+  font-size: .875rem;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+
+.workspace-brand .account-link:is(:hover, [aria-current]) { color: var(--text); }
+
 .workspace-tabs {
   display: flex;
   flex-wrap: wrap;

@@ -6,7 +6,7 @@ TobbyInbox is a personal assistant for messages, follow-ups, and scheduled work.
 
 ## Security status
 
-TobbyInbox is an early prototype for local, single-user testing. The current version has basic access controls, including a local access token. Broader security protections are planned for a future release. Keep the app on loopback or a trusted private network, and use test accounts and data.
+TobbyInbox is an early prototype for local, single-user testing. The owner signs in with one login ID and access token, and can sign browsers out again. Broader security protections are planned for a future release. Plain HTTP is not encrypted, so it is unsafe on a network you do not trust. Keep the app on loopback or a trusted private network, and use test accounts and data.
 
 ## Run locally
 
@@ -21,7 +21,7 @@ flatpak install --user ./TobbyInbox-*-x86_64.flatpak
 flatpak run io.github.ThinkerYzu.TobbyInbox
 ```
 
-On first launch, choose a backend in the terminal: Claude Code, OpenCode, or Codex in bundles that support it. Sign in if you choose Claude Code or Codex, or select a local model for OpenCode. Then open the local URL printed in the terminal. Sign in to TobbyInbox as `tobbyinbox` and use the printed access token as the password.
+On first launch, choose a backend in the terminal: Claude Code, OpenCode, or Codex in bundles that support it. Sign in if you choose Claude Code or Codex, or select a local model for OpenCode. Then open the local URL printed in the terminal. On the [sign-in page](#sign-in-to-tobbyinbox), enter the login ID `tobbyinbox` and the printed access token.
 
 See the [Flatpak guide](packaging/flatpak/README.md) to set your own login ID and access token or build a local bundle with Claude Code and OpenCode.
 
@@ -73,17 +73,24 @@ python -m pip install ./tobbyinbox-*-py3-none-any.whl
 
 For browser support, follow [Install TabBraid](#install-browser-and-chat-support).
 
-Set a local access token and run the web app:
+Create an access token once and keep it in a file that only you can read:
 
 ```sh
-export TOBBYINBOX_ACCESS_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-printf 'Local access token: %s\n' "$TOBBYINBOX_ACCESS_TOKEN"
+mkdir -p ~/.config
+(umask 077; python -c 'import secrets; print(secrets.token_urlsafe(32))' > ~/.config/tobbyinbox-token)
+cat ~/.config/tobbyinbox-token
+```
+
+Then run the web app with it, now and at each later start. A different token would sign out every browser.
+
+```sh
+export TOBBYINBOX_ACCESS_TOKEN="$(cat ~/.config/tobbyinbox-token)"
 python -m tobbyinbox
 ```
 
-Open [the local app](http://127.0.0.1:8080/) and sign in as `tobbyinbox` with the token printed in your terminal. The development launcher serves the main app on port 8080 and the embedded viewer on port 8081, both on loopback. Use `--port` and `--viewer-port` to change the ports.
+Open [the local app](http://127.0.0.1:8080/) and [sign in](#sign-in-to-tobbyinbox) as `tobbyinbox` with the token. The development launcher serves the main app on port 8080 and the embedded viewer on port 8081, both on loopback. Use `--port` and `--viewer-port` to change the ports.
 
-Use `--login-id reviewer` or set `TOBBYINBOX_LOGIN_ID` to choose a different login ID. Enter it and the access token on the sign-in page.
+Use `--login-id reviewer` or set `TOBBYINBOX_LOGIN_ID` to choose a different login ID.
 
 To connect from another machine on a trusted private network, run the current source build with both ports bound to all IPv4 interfaces.
 
@@ -93,9 +100,38 @@ python -m tobbyinbox --host 0.0.0.0
 
 Open the app with the server's private IP and the printed app port, for example `http://192.168.1.10:8080/`. The viewer uses the same server IP on its separate port. Both ports need to be reachable. Use `--advertise-host` if clients connect through an address that differs from the server's local IP.
 
+This connection is plain HTTP. Anyone who can read the network traffic can copy the access token or a browser's sign-in and use them. On a network you do not trust, use an [HTTPS reverse proxy](#install-browser-and-chat-support).
+
 In **Chat**, open **Sessions** to resume a conversation or choose **New session**. Each conversation has its own history. All chats use the same TabBraid profile and saved site sign-ins.
 
 The chat history scrolls inside the message pane, keeping the tab strip and composer visible. New messages follow the bottom when you are already there. When you scroll up, the pane keeps your reading position.
+
+## Sign in to TobbyInbox
+
+Each browser signs in once on the sign-in page, with the login ID (`tobbyinbox` unless you chose another) and the access token. A password manager can save both.
+
+- **How long it lasts.** A browser stays signed in until you have not used it for 30 days, and for at most 180 days. Restarting TobbyInbox does not sign it out, even if the launcher generates a new token.
+- **What ends every sign-in.** Starting TobbyInbox with a different login ID, or with an access token that differs from the last one you set.
+- **Wrong attempts.** After five wrong attempts from one address, TobbyInbox makes that address wait 5 to 60 seconds before each new one.
+
+### Sign out
+
+Open **Account** at the top of any page.
+
+- **Sign out** ends the sign-in of this browser.
+- **Sign out other devices** ends all the others and keeps this one. Use it if you lost a device.
+
+Both also close the chat and browser views that are open there. A running chat turn or scheduled task continues. Scripts with the access token are not affected. If someone else may know the token, start TobbyInbox with a new one.
+
+### Use a script
+
+Scripts send the login ID and access token with HTTP Basic. They need no sign-in page or cookie:
+
+```sh
+curl --user "tobbyinbox:$TOBBYINBOX_ACCESS_TOKEN" http://127.0.0.1:8080/browser/status
+```
+
+A request that changes something also needs an `Origin` header with the app's own address, such as `Origin: http://127.0.0.1:8080`. HTTP Basic is ignored if the request looks like it comes from a browser, so do not send a `User-Agent` that starts with `Mozilla/`.
 
 ## Install from source
 

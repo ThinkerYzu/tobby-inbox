@@ -3,11 +3,12 @@
 DESIGN.md, "Sign-in and browser sessions", explains the decisions behind this file.
 """
 
+import asyncio
 import base64
 import binascii
 from collections import deque
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass, field
 import hashlib
 import hmac
@@ -24,7 +25,8 @@ from urllib.parse import quote, urlencode
 from fastapi import HTTPException, Request
 from starlette.datastructures import Headers
 from starlette.requests import HTTPConnection
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from tobbyinbox import DEFAULT_LOGIN_ID
 
@@ -34,6 +36,7 @@ DAY = 24 * 60 * 60
 IDLE_LIFETIME = 30 * DAY
 TOTAL_LIFETIME = 180 * DAY
 RENEWAL_INTERVAL = DAY
+SWEEP_SECONDS = 60
 
 SIGN_IN_PATH = "/sign-in"
 # Returning to one of these after sign-in would loop or end the new session.
@@ -95,6 +98,10 @@ class WebSessions:
         self.instance_id = secrets.token_hex(8)
         self._db: sqlite3.Connection | None = None
         self._lock = threading.Lock()
+        # Set when the session of an open connection ends. Use it only in the event loop.
+        self._connections: dict[str, set[asyncio.Event]] = {}
+        # Ended sessions that could not be deleted from the file yet.
+        self._undeleted: set[str] = set()
 
     @contextmanager
     def opened(self, state: Path, login_id: str, owner_token: str | None):
@@ -199,7 +206,114 @@ class WebSessions:
                 if self._db.in_transaction:
                     self._db.execute("ROLLBACK")
                 raise
+        if replaced:
+            self._close_connections(replaced)
         return value
+
+    def end(self, key: str) -> bool:
+        """End a session and its open connections.
+
+        Returns False if the file could not be changed. The session then stays ended while the
+        app runs, but can return after a restart.
+        """
+        return self._end([key])
+
+    def end_others(self, key: str) -> bool:
+        """End all sessions except `key`, or all of them for SCRIPT. Returns the same as `end`."""
+        try:
+            with self._lock:
+                rows = self._db.execute("SELECT hash FROM sessions WHERE hash != ?", (key,)).fetchall() if self._db else []
+        except sqlite3.Error:
+            _log.exception("Could not read the browser sessions.")
+            return False
+        return self._end([other for other, in rows])
+
+    def _end(self, keys: list[str]) -> bool:
+        with self._lock:
+            self._undeleted.update(keys)
+        deleted = self._delete_ended()
+        for key in keys:
+            self._close_connections(key)
+        return deleted
+
+    def _delete_ended(self) -> bool:
+        """Delete ended and expired sessions from the file."""
+        now = self.clock()
+        with self._lock:
+            if self._db is None:
+                return not self._undeleted
+            try:
+                self._db.execute("BEGIN IMMEDIATE")
+                self._db.executemany("DELETE FROM sessions WHERE hash = ?", [(key,) for key in self._undeleted])
+                self._db.execute("DELETE FROM sessions WHERE renewed <= ? OR signed_in <= ?",
+                                 (now - IDLE_LIFETIME, now - TOTAL_LIFETIME))
+                self._db.execute("COMMIT")
+            except sqlite3.Error:
+                _log.exception("Could not delete ended browser sessions.")
+                if self._db.in_transaction:
+                    self._db.execute("ROLLBACK")
+                return False
+            self._undeleted.clear()
+            return True
+
+    def _close_connections(self, key: str) -> None:
+        for ended in self._connections.get(key, ()):
+            ended.set()
+
+    def sweep(self) -> None:
+        """Delete expired sessions and close the connections of every session that has ended."""
+        self._delete_ended()
+        for key in list(self._connections):
+            if not self.active(key):
+                self._close_connections(key)
+
+    @asynccontextmanager
+    async def sweeping(self):
+        """Sweep once a minute. A timer for each session would stand still while the computer sleeps."""
+        async def repeat() -> None:
+            while True:
+                await asyncio.sleep(SWEEP_SECONDS)
+                self.sweep()
+
+        task = asyncio.create_task(repeat())
+        try:
+            yield
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def run_until_ended(self, key: str, app: ASGIApp, scope: Scope, receive: Receive, send: Send) -> None:
+        """Run a request of a browser session, and cut it off when the session ends.
+
+        Call it without an `await` after the access check, or let `app` check again. Otherwise a
+        sign-out in between is missed. Requests of a SCRIPT have no session and run to their end.
+        """
+        if key == SCRIPT:
+            await app(scope, receive, send)
+            return
+        ended = asyncio.Event()
+        self._connections.setdefault(key, set()).add(ended)
+        try:
+            run = _websocket_until if scope["type"] == "websocket" else _http_until
+            await run(ended, app, scope, receive, send)
+        finally:
+            self._connections[key].discard(ended)
+            if not self._connections[key]:
+                del self._connections[key]
+
+    def signed_in_at(self, key: str) -> float | None:
+        times = self._times(key)
+        return times[0] if times else None
+
+    def count_others(self, key: str) -> int:
+        """Count the active sessions except `key`."""
+        now = self.clock()
+        with self._lock:
+            if self._db is None:
+                return 0
+            rows = self._db.execute("SELECT hash FROM sessions WHERE hash != ? AND renewed > ? AND signed_in > ?",
+                                    (key, now - IDLE_LIFETIME, now - TOTAL_LIFETIME)).fetchall()
+            return sum(other not in self._undeleted for other, in rows)
 
     def find(self, value: str) -> str | None:
         """Return the key of the active session with this cookie value."""
@@ -212,7 +326,7 @@ class WebSessions:
     def _times(self, key: str) -> tuple[float, float] | None:
         """Return when an active session was signed in and last renewed."""
         with self._lock:
-            if self._db is None:
+            if self._db is None or key in self._undeleted:
                 return None
             try:
                 row = self._db.execute("SELECT signed_in, renewed FROM sessions WHERE hash = ?", (key,)).fetchone()
@@ -237,6 +351,74 @@ class WebSessions:
             _log.exception("Could not renew a browser session.")
             return None
         return int(min(IDLE_LIFETIME, times[0] + TOTAL_LIFETIME - now))
+
+
+async def _websocket_until(ended: asyncio.Event, app: ASGIApp, scope: Scope, receive: Receive, send: Send) -> None:
+    """Run a WebSocket. When `ended` is set, close it and let `app` clean up as after a disconnect."""
+    closed = False
+
+    async def close_when_ended() -> None:
+        await ended.wait()
+        if not closed:
+            # The browser may have left at the same moment.
+            with suppress(Exception):
+                await send({"type": "websocket.close", "code": 1008})
+
+    async def receive_until_ended() -> Message:
+        incoming = asyncio.ensure_future(receive())
+        ending = asyncio.ensure_future(ended.wait())
+        try:
+            await asyncio.wait((incoming, ending), return_when=asyncio.FIRST_COMPLETED)
+            return {"type": "websocket.disconnect", "code": 1008} if ended.is_set() else incoming.result()
+        finally:
+            incoming.cancel()
+            ending.cancel()
+
+    async def send_until_ended(message: Message) -> None:
+        nonlocal closed
+        if ended.is_set():
+            return
+        closed = closed or message["type"] == "websocket.close"
+        try:
+            await send(message)
+        except Exception:
+            # The session ended while this message waited for a slow browser.
+            if not ended.is_set():
+                raise
+
+    closing = asyncio.create_task(close_when_ended())
+    try:
+        await app(scope, receive_until_ended, send_until_ended)
+        if ended.is_set():
+            await closing
+    finally:
+        closing.cancel()
+        await asyncio.gather(closing, return_exceptions=True)
+
+
+async def _http_until(ended: asyncio.Event, app: ASGIApp, scope: Scope, receive: Receive, send: Send) -> None:
+    """Run an HTTP request and cancel it when `ended` is set. The server then drops an unfinished reply."""
+    started = False
+
+    async def note_start(message: Message) -> None:
+        nonlocal started
+        started = True
+        await send(message)
+
+    running = asyncio.create_task(app(scope, receive, note_start))
+    ending = asyncio.create_task(ended.wait())
+    try:
+        await asyncio.wait((running, ending), return_when=asyncio.FIRST_COMPLETED)
+        if running.done():
+            await running
+            return
+    finally:
+        running.cancel()
+        ending.cancel()
+        await asyncio.gather(running, ending, return_exceptions=True)
+    if not started:
+        refusal = JSONResponse({"detail": "Sign in to TobbyInbox."}, 401, {"Cache-Control": "no-store"})
+        await refusal(scope, receive, send)
 
 
 @dataclass
@@ -437,6 +619,13 @@ def set_session_cookie(request: Request, response: Response, value: str, max_age
     response.set_cookie(
         sessions.cookie_name("session", secure=secure), value,
         max_age=max_age, path="/", secure=secure, httponly=True, samesite="lax",
+    )
+
+
+def remove_session_cookie(request: Request, response: Response) -> None:
+    secure = request.url.scheme == "https"
+    response.delete_cookie(
+        sessions.cookie_name("session", secure=secure), path="/", secure=secure, httponly=True, samesite="lax",
     )
 
 

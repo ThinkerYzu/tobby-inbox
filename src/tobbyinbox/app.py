@@ -1,6 +1,7 @@
 """ASGI entry point for the TobbyInbox web UI."""
 
 from contextlib import asynccontextmanager
+from datetime import datetime
 import logging
 import secrets
 import sqlite3
@@ -35,8 +36,8 @@ from tobbyinbox.viewer import (
 )
 from tobbyinbox.web_access import (
     IDLE_LIFETIME, SIGN_IN_PATH, check_guess, client_address, configured_login_id, has_own_origin, owner_token,
-    page_guesses, require_access, require_configured, return_path, same_origin, session_key, sessions,
-    set_session_cookie, wait_message,
+    page_guesses, remove_session_cookie, require_access, require_configured, return_path, same_origin, session_key,
+    sessions, set_session_cookie, wait_message,
 )
 from tobbyinbox.web_ui import UI_ROOT, render_sign_in, render_workspace
 from tobbyinbox.workspace_socket import PROTOCOL, workspace_socket
@@ -99,6 +100,7 @@ async def lifespan(application: FastAPI):
         async with (
             cache_cleanup(state_path()), viewer.accept_shares(), chat.lifespan(application), scheduler_lifespan(),
             job_browsers(viewer.requests, state_path()), holder_lifespan(viewer.requests, state_path()),
+            sessions.sweeping(),
         ):
             try:
                 yield
@@ -151,6 +153,50 @@ async def sign_in(
     return response
 
 
+NOT_SAVED = "TobbyInbox tries again every minute. Check its disk space and log."
+
+
+@web_app.post("/sign-out", dependencies=[Depends(same_origin)])
+async def sign_out(request: Request) -> Response:
+    """End this browser's session. It needs no access, because the session may have ended already."""
+    key = session_key(request)
+    if key is None or sessions.end(key):
+        response = RedirectResponse(SIGN_IN_PATH, status_code=303, headers={"Cache-Control": "no-store"})
+    else:
+        response = render_sign_in(request, "/", status_code=503, error=(
+            "You are signed out, but this could not be saved. After a restart, a copy of this browser's cookie "
+            f"would work again. {NOT_SAVED}"
+        ))
+    remove_session_cookie(request, response)
+    return response
+
+
+def account_page(request: Request, *, error: str | None = None) -> HTMLResponse:
+    key = request.state.access
+    since = sessions.signed_in_at(key)
+    return render_workspace(
+        request, "account.html",
+        {"since": datetime.fromtimestamp(since).astimezone() if since is not None else None,
+         "others": sessions.count_others(key), "error": error},
+        status_code=503 if error else 200,
+    )
+
+
+@web_app.get("/account", dependencies=[Depends(require_owner)])
+async def account(request: Request) -> HTMLResponse:
+    return account_page(request)
+
+
+@web_app.post("/sign-out-others", dependencies=[Depends(require_owner), Depends(same_origin)])
+async def sign_out_others(request: Request) -> Response:
+    if not sessions.end_others(request.state.access):
+        return account_page(request, error=(
+            "The other browsers are signed out, but this could not be saved. After a restart, they would be "
+            f"signed in again. {NOT_SAVED}"
+        ))
+    return RedirectResponse("/account", status_code=303)
+
+
 async def protected_chat(scope: Scope, receive: Receive, send: Send) -> None:
     connection = HTTPConnection(scope)
     websocket = scope["type"] == "websocket"
@@ -176,10 +222,12 @@ async def protected_chat(scope: Scope, receive: Receive, send: Send) -> None:
 
             return relay
 
-        await workspace_socket(scope, receive, send, chat.router, viewer_channel)
-        return
+        async def serve(scope: Scope, receive: Receive, send: Send) -> None:
+            await workspace_socket(scope, receive, send, chat.router, viewer_channel)
+    else:
+        serve = chat.router
 
-    await chat.router(scope, receive, send)
+    await sessions.run_until_ended(access, serve, scope, receive, send)
 
 
 web_app.mount("/chat", protected_chat)

@@ -15,7 +15,7 @@ flatpak install --user ./TobbyInbox-*-x86_64.flatpak
 flatpak run io.github.ThinkerYzu.TobbyInbox
 ```
 
-Choose a backend in the terminal, then complete sign-in or select a local model for it. Open the URL printed in the terminal and sign in as `tobbyinbox`. TobbyInbox prefers port 8080 for the app and 8081 for the viewer. It picks a free port when either default is occupied. Each launch without a supplied token generates and prints a new one. You can provide your own token as an argument or with `TOBBYINBOX_ACCESS_TOKEN`. The argument takes precedence.
+Choose a backend in the terminal, then complete sign-in or select a local model for it. Open the URL printed in the terminal. On the sign-in page, enter the login ID `tobbyinbox` and the printed access token. TobbyInbox prefers port 8080 for the app and 8081 for the viewer. It picks a free port when either default is occupied. Each launch without a supplied token generates and prints a new one. Browsers that are already signed in stay signed in. You can provide your own token as an argument or with `TOBBYINBOX_ACCESS_TOKEN`. The argument takes precedence.
 
 ```sh
 flatpak run io.github.ThinkerYzu.TobbyInbox --access-token 'your-token'
@@ -23,7 +23,9 @@ flatpak run io.github.ThinkerYzu.TobbyInbox --access-token 'your-token'
 
 Set a custom login ID using `--login-id reviewer` or `TOBBYINBOX_LOGIN_ID`. The option takes precedence over the environment variable.
 
-At launch, TobbyInbox checks the Claude CLI for a missing or expired sign-in. In a terminal it prompts you to sign in again when needed. On a noninteractive launch it shows how to sign in and starts the local UI. Use `--sign-in` to renew manually.
+A browser stays signed in until you have not used it for 30 days, and for at most 180 days. A different login ID, or a token that differs from the last one you supplied, signs out every browser. To sign out yourself, open **Account** at the top of any page and choose **Sign out** or **Sign out other devices**. Scripts use HTTP Basic instead of the sign-in page. See [Sign in to TobbyInbox](../../README.md#sign-in-to-tobbyinbox) for details and an example.
+
+At launch, TobbyInbox checks the Claude CLI for a missing or expired sign-in. In a terminal it prompts you to sign in again when needed. On a noninteractive launch it shows how to sign in and starts the local UI. Use `--sign-in` to renew manually. This is the sign-in of the agent, not of your browser.
 
 The launcher also accepts TobbyInbox's `--port`, `--viewer-port`, and `--scheduler` options. Keep the app running for its bundled scheduler to tick.
 
@@ -111,7 +113,7 @@ With a [bundle built from the current checkout](#build-the-bundle), use `--host 
 flatpak run io.github.ThinkerYzu.TobbyInbox --host 0.0.0.0
 ```
 
-From the other machine, open the server's private IP and the printed app port, for example `http://192.168.1.10:8080/`. The viewer uses the same server IP on a separate port. Both ports must be reachable on the private network. Use `--advertise-host` if clients connect through an address that differs from the server's local IP. TobbyInbox uses a single account and sends its Basic authentication credentials over HTTP. Use a trusted private network or an HTTPS reverse proxy.
+From the other machine, open the server's private IP and the printed app port, for example `http://192.168.1.10:8080/`. The viewer uses the same server IP on a separate port. Both ports must be reachable on the private network. Use `--advertise-host` if clients connect through an address that differs from the server's local IP. TobbyInbox has a single account. Over plain HTTP, anyone who can read the network traffic can copy the access token or a browser's sign-in and use them. Use a trusted private network or an HTTPS reverse proxy.
 
 ## Build the bundle
 

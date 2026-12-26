@@ -138,7 +138,7 @@
 
   function workspaceUrl(url) {
     return url.origin === location.origin &&
-      (url.pathname === "/" ||
+      (url.pathname === "/" || url.pathname === "/account" ||
         /^\/(?:todos|library|schedule)(?:\/|$)/.test(url.pathname) ||
         /^\/browser(?:\/shared\/[^/]+)?$/.test(url.pathname));
   }

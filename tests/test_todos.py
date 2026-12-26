@@ -43,6 +43,21 @@ def test_to_do_partial_updates_and_completion_are_persistent(tmp_path):
     assert reopened.list("completed") == [complete]
 
 
+def test_titles_are_one_line_with_single_spaces(tmp_path):
+    store = TodoStore(tmp_path / "todos.sqlite3")
+    details = "Call  Avery\n\nafter lunch. "
+    item = store.create(" Confirm\r\n  the \t room\n", details)
+    assert (item.title, item.details) == ("Confirm the room", details)
+    item = store.update(item.id, title="Confirm\n\nthe   booking ")
+    assert (item.title, item.details) == ("Confirm the booking", details)
+    for blank in ("", " \r\n\t "):
+        with pytest.raises(ValueError, match="title"):
+            store.create(blank)
+        with pytest.raises(ValueError, match="title"):
+            store.update(item.id, title=blank)
+    assert store.list() == [item]
+
+
 def test_blank_inputs_and_missing_items_are_rejected(tmp_path):
     store = TodoStore(tmp_path / "todos.sqlite3")
     with pytest.raises(ValueError, match="title"):

@@ -47,7 +47,8 @@ def timestamp() -> str:
 
 
 def title_text(title: str) -> str:
-    title = title.strip()
+    """Return the title on one line, with single spaces; refuse an empty one."""
+    title = " ".join(title.split())
     if not title:
         raise ValueError("Enter a title for the to-do.")
     return title

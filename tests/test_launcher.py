@@ -35,6 +35,7 @@ def test_busy_defaults_use_distinct_free_ports(monkeypatch, capsys, host_options
         assert os.environ["TOBBYINBOX_VIEWER_ORIGIN"] == f"http://{origin_host}:{viewer_port}"
         assert server.config.proxy_headers is not infer_host
         assert os.environ["TOBBYINBOX_LOGIN_ID"] == "reviewer"
+        assert os.environ["TOBBYINBOX_ACCESS_TOKEN_GENERATED"] == "1"
         output = capsys.readouterr().out
         assert f"http://{advertised_host}:{app_port}/" in output
         assert "sign in as reviewer." in output
@@ -46,8 +47,22 @@ def test_busy_defaults_use_distinct_free_ports(monkeypatch, capsys, host_options
         monkeypatch.setattr(launcher.uvicorn.Server, "run", assert_origins)
         monkeypatch.setenv("TOBBYINBOX_APP_ORIGIN", "")
         monkeypatch.setenv("TOBBYINBOX_VIEWER_ORIGIN", "")
+        monkeypatch.setenv("TOBBYINBOX_ACCESS_TOKEN_GENERATED", "")
         args = parser.parse_args(["--login-id", "reviewer", *host_options])
         launcher.serve(parser, args, generated_token="generated-for-test")
+
+
+def test_an_inherited_mark_does_not_turn_the_owners_token_into_a_generated_one(monkeypatch):
+    monkeypatch.setattr(os, "environ", {**os.environ, "TOBBYINBOX_ACCESS_TOKEN_GENERATED": "1"})
+    parser = argparse.ArgumentParser()
+    launcher.add_server_arguments(parser)
+    marks = []
+    monkeypatch.setattr(
+        launcher.uvicorn.Server, "run",
+        lambda *_, **__: marks.append(os.environ.get("TOBBYINBOX_ACCESS_TOKEN_GENERATED")),
+    )
+    launcher.serve(parser, parser.parse_args([]))
+    assert marks == [None]
 
 
 def test_explicit_busy_port_exits_before_printing_token(capsys):

@@ -83,7 +83,7 @@ python -m tobbyinbox
 
 Open [the local app](http://127.0.0.1:8080/) and sign in as `tobbyinbox` with the token printed in your terminal. The development launcher serves the main app on port 8080 and the embedded viewer on port 8081, both on loopback. Use `--port` and `--viewer-port` to change the ports.
 
-Use `--login-id reviewer` or set `TOBBYINBOX_LOGIN_ID` to choose a different login ID. Paste the access token into the browser's password field.
+Use `--login-id reviewer` or set `TOBBYINBOX_LOGIN_ID` to choose a different login ID. Enter it and the access token on the sign-in page.
 
 To connect from another machine on a trusted private network, run the current source build with both ports bound to all IPv4 interfaces.
 

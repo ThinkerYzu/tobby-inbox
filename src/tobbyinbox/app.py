@@ -1,25 +1,24 @@
 """ASGI entry point for the TobbyInbox web UI."""
 
 from contextlib import asynccontextmanager
-import os
+import logging
 import secrets
+import sqlite3
 from typing import Annotated
 from urllib.parse import unquote, urlencode, urlsplit
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from r2d2box import AgentConfig, R2D2Box, SubmitRejected
 from starlette.requests import HTTPConnection
 from starlette.types import Receive, Scope, Send
 from starlette.websockets import WebSocket
 
-from tobbyinbox import DEFAULT_LOGIN_ID
 from tobbyinbox.browser import agent_config, state_path
 from tobbyinbox.browser_cache import cache_cleanup
 from tobbyinbox.chat_sessions import (
-    CHAT_OPENING_PROMPT, CHAT_TOPIC, MAIN_SESSION, SESSION_COOKIE, ChatHost, ChatTranscriptStore,
+    CHAT_OPENING_PROMPT, CHAT_TOPIC, MAIN_SESSION, OLD_LAST_CHAT_COOKIE, ChatHost, ChatTranscriptStore,
 )
 from tobbyinbox.holder_link import holder_lifespan
 from tobbyinbox.job_browser import job_browsers
@@ -32,13 +31,17 @@ from tobbyinbox.scheduling import scheduler_lifespan
 from tobbyinbox.todos_web import todos_router
 from tobbyinbox.viewer import (
     BrowserOpen, ProfileBusy, SharedViewer, ViewerGateway, ViewerManager, ViewerOrigins, ViewerSession,
-    has_parent_transport, matches, relay_viewer,
+    has_parent_transport, relay_viewer,
 )
-from tobbyinbox.web_access import CHAT_COOKIE, chat_ticket
-from tobbyinbox.web_ui import UI_ROOT, render_workspace
+from tobbyinbox.web_access import (
+    IDLE_LIFETIME, SIGN_IN_PATH, check_guess, client_address, configured_login_id, has_own_origin, owner_token,
+    page_guesses, require_access, require_configured, return_path, same_origin, session_key, sessions,
+    set_session_cookie, wait_message,
+)
+from tobbyinbox.web_ui import UI_ROOT, render_sign_in, render_workspace
 from tobbyinbox.workspace_socket import PROTOCOL, workspace_socket
 
-auth = HTTPBasic(realm="TobbyInbox", auto_error=False)
+logger = logging.getLogger(__name__)
 viewer = ViewerManager()
 
 
@@ -90,7 +93,8 @@ chat = R2D2Box(
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     viewer.requests.expiry_seconds = configured_expiry()
-    with state_lease(state_path()):
+    state = state_path()
+    with state_lease(state), sessions.opened(state, configured_login_id(), owner_token()):
         initialize_database(state_path())
         async with (
             cache_cleanup(state_path()), viewer.accept_shares(), chat.lifespan(application), scheduler_lifespan(),
@@ -105,54 +109,66 @@ async def lifespan(application: FastAPI):
 
 web_app = FastAPI(title="TobbyInbox", openapi_url=None, lifespan=lifespan)
 
-def require_owner(
-    credentials: Annotated[HTTPBasicCredentials | None, Depends(auth)],
-) -> str:
-    access_token = os.environ.get("TOBBYINBOX_ACCESS_TOKEN")
-    if not access_token:
-        raise HTTPException(status_code=503, detail="Access is not configured.")
 
-    if credentials is not None:
-        login_id = os.environ.get("TOBBYINBOX_LOGIN_ID", DEFAULT_LOGIN_ID)
-        valid_token = secrets.compare_digest(
-            credentials.password.encode("utf-8"),
-            access_token.encode("utf-8"),
+async def require_owner(request: Request) -> None:
+    """Refuse a request without access. Otherwise keep its session key for the page."""
+    request.state.access = require_access(request)
+
+
+@web_app.get(SIGN_IN_PATH)
+async def sign_in_page(request: Request, next: str = "/", unsaved: str = "") -> Response:
+    require_configured()
+    if session_key(request):
+        return RedirectResponse(return_path(next), status_code=303)
+    return render_sign_in(request, return_path(next), unsaved=bool(unsaved))
+
+
+@web_app.post(SIGN_IN_PATH, dependencies=[Depends(same_origin)])
+async def sign_in(
+    request: Request, username: Annotated[str, Form()] = "", password: Annotated[str, Form()] = "",
+    next: Annotated[str, Form()] = "/",
+) -> Response:
+    require_configured()
+    # The form field can be changed, so check it again.
+    target = return_path(next)
+    address = client_address(request)
+    if wait := page_guesses.wait(address):
+        return render_sign_in(request, target, username, error=wait_message(wait), status_code=429, retry_after=wait)
+    if not check_guess(page_guesses, address, username, password):
+        return render_sign_in(
+            request, target, username, error="The login ID or access token is not correct.", status_code=401,
         )
-        if credentials.username == login_id and valid_token:
-            return access_token
-
-    raise HTTPException(
-        status_code=401,
-        detail="Sign in to TobbyInbox.",
-        headers={"WWW-Authenticate": 'Basic realm="TobbyInbox"'},
-    )
+    try:
+        value = sessions.sign_in(replaced=session_key(request))
+    except sqlite3.Error:
+        logger.exception("Could not save a browser session.")
+        return render_sign_in(
+            request, target, username, status_code=503,
+            error="TobbyInbox could not save the sign-in. Check its disk space and log, then try again.",
+        )
+    response = RedirectResponse(target, status_code=303, headers={"Cache-Control": "no-store"})
+    set_session_cookie(request, response, value, IDLE_LIFETIME)
+    return response
 
 
 async def protected_chat(scope: Scope, receive: Receive, send: Send) -> None:
     connection = HTTPConnection(scope)
-    access_token = os.environ.get("TOBBYINBOX_ACCESS_TOKEN")
-    cookie = connection.cookies.get(CHAT_COOKIE, "")
-    valid_ticket = access_token and secrets.compare_digest(
-        cookie.encode("utf-8"), chat_ticket(access_token).encode("ascii")
-    )
     websocket = scope["type"] == "websocket"
-    if websocket or scope["method"] not in ("GET", "HEAD"):
-        scheme = "https" if connection.url.scheme in ("https", "wss") else "http"
-        allowed_origin = f"{scheme}://{connection.url.netloc}"
-        valid_ticket = valid_ticket and connection.headers.get("origin") == allowed_origin
-    if not valid_ticket:
+    try:
+        access = require_access(connection)
+        if (websocket or scope["method"] not in ("GET", "HEAD")) and not has_own_origin(connection):
+            raise HTTPException(403, "This action must come from TobbyInbox.")
+    except HTTPException as refusal:
         if websocket:
             await WebSocket(scope, receive, send).close(code=1008)
         else:
-            await JSONResponse({"detail": "Sign in to TobbyInbox."}, status_code=403)(
-                scope, receive, send
-            )
+            await JSONResponse({"detail": refusal.detail}, refusal.status_code, refusal.headers)(scope, receive, send)
         return
 
     if websocket and connection.url.path == "/chat/ws" and PROTOCOL in scope.get("subprotocols", ()):
         def viewer_channel(token: str):
             session = viewer.current
-            if session is None or session.closed.is_set() or not matches(token, session.relay_token):
+            if session is None or session.closed.is_set() or session.token_access(token) != access:
                 return None
 
             async def relay(scope: Scope, receive: Receive, send: Send) -> None:
@@ -185,7 +201,10 @@ async def browser_status() -> JSONResponse:
 
 @web_app.get("/", dependencies=[Depends(require_owner)])
 async def inbox(request: Request) -> HTMLResponse:
-    name = unquote(request.cookies.get(SESSION_COOKIE, MAIN_SESSION))
+    last_chat_cookie = sessions.cookie_name("last_chat")
+    name = unquote(request.cookies.get(
+        last_chat_cookie, request.cookies.get(OLD_LAST_CHAT_COOKIE, MAIN_SESSION),
+    ))
     selected = None
     if name and name != MAIN_SESSION:
         selected = next(
@@ -195,7 +214,7 @@ async def inbox(request: Request) -> HTMLResponse:
     return render_workspace(
         request, "chat.html",
         {"chat_session": selected.session if selected else MAIN_SESSION,
-         "can_close_browser": can_close_browser(),
+         "can_close_browser": can_close_browser(), "last_chat_cookie": last_chat_cookie,
          "selected": selected, "chat_opening_prompt": CHAT_OPENING_PROMPT},
     )
 
@@ -227,9 +246,10 @@ async def browser(request: Request) -> HTMLResponse:
     if share:
         return shared_viewer_page(request, origins, share)
     session = viewer.current
+    open_session = session if session and not session.closed.is_set() else None
     return render_workspace(
         request, "browser.html", {
-            "target": viewer_url(origins, session) if session and not session.closed.is_set() else None,
+            "target": viewer_url(origins, open_session, request.state.access) if open_session else None,
             "previous_share": next(
                 (share for share in reversed(viewer.shares.values()) if not share.login), None),
             "logins": viewer.logins,
@@ -264,8 +284,8 @@ async def finish_browser(request: Request) -> RedirectResponse:
     return RedirectResponse("/", status_code=303)
 
 
-def viewer_url(origins: ViewerOrigins, session: ViewerSession) -> str:
-    query = {"token": session.relay_token}
+def viewer_url(origins: ViewerOrigins, session: ViewerSession, access: str) -> str:
+    query = {"token": session.token_for(access)}
     if has_parent_transport():
         query.update(transport="parent", parentOrigin=origins.app)
     return f"{origins.viewer}/?{urlencode(query)}"
@@ -291,8 +311,8 @@ def shared_viewer_page(
     return render_workspace(
         request, "browser_shared.html",
         {
-            "share": share, "target": viewer_url(origins, session) if session else None,
-            "lease": session.relay_token if session else None, "error": error,
+            "share": share, "target": viewer_url(origins, session, request.state.access) if session else None,
+            "lease": session.lease if session else None, "error": error,
             "confirm": confirm,
         },
         # The workspace script opens the address of a 200 reply with GET, which this POST route refuses.
@@ -328,7 +348,7 @@ async def finish_shared(request: Request, share_id: str, lease: Annotated[str, F
     share = viewer.shares.get(share_id)
     if share is None:
         raise HTTPException(status_code=410, detail="This shared browser link has expired.")
-    if share.session and secrets.compare_digest(lease.encode(), share.session.relay_token.encode()):
+    if share.session and secrets.compare_digest(lease.encode(), share.session.lease.encode()):
         if share.login:
             if action not in ("done", "skip", "cancel"):
                 raise HTTPException(400, "Invalid handoff action")
@@ -348,4 +368,4 @@ async def finish_shared(request: Request, share_id: str, lease: Annotated[str, F
     return RedirectResponse(share.url, status_code=303)
 
 
-app = ViewerGateway(web_app, viewer)
+app = ViewerGateway(web_app, viewer, sessions)

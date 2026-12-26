@@ -1,6 +1,5 @@
 """Shared templates and assets for the TobbyInbox workspace."""
 
-import os
 from functools import cache
 from hashlib import sha256
 from importlib.resources import files
@@ -11,7 +10,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
 from tobbyinbox.viewer import has_parent_transport
-from tobbyinbox.web_access import CHAT_COOKIE, chat_ticket
+from tobbyinbox.web_access import renew_session
 
 UI_ROOT = Path(__file__).parent
 templates = Jinja2Templates(directory=UI_ROOT / "templates")
@@ -35,16 +34,29 @@ def render_workspace(
     request: Request, template: str, context: dict, *, status_code: int = 200,
     referrer_policy: str = "strict-origin-when-cross-origin",
 ) -> HTMLResponse:
-    """Render an owner-only workspace page and authorize its chat assets."""
+    """Render an owner-only workspace page and renew the browser's session."""
     response = templates.TemplateResponse(
         request, template,
         {**context, "workspace_relay": has_parent_transport(), "referrer_policy": referrer_policy},
         status_code=status_code,
         headers={"Cache-Control": "no-store", "Referrer-Policy": referrer_policy},
     )
-    response.set_cookie(
-        CHAT_COOKIE,
-        chat_ticket(os.environ["TOBBYINBOX_ACCESS_TOKEN"]),
-        path="/chat", secure=request.url.scheme == "https", httponly=True, samesite="strict",
-    )
+    renew_session(request, response)
     return response
+
+
+def render_sign_in(
+    request: Request, target: str, login_id: str = "", *, error: str | None = None, unsaved: bool = False,
+    status_code: int = 200, retry_after: int | None = None,
+) -> HTMLResponse:
+    """Render the sign-in page, which returns to `target`. Pass a target that `return_path` checked."""
+    headers = {
+        "Cache-Control": "no-store", "Referrer-Policy": "same-origin",
+        "Content-Security-Policy": "frame-ancestors 'none'",
+    }
+    if retry_after is not None:
+        headers["Retry-After"] = str(retry_after)
+    return templates.TemplateResponse(
+        request, "sign_in.html", {"target": target, "login_id": login_id, "error": error, "unsaved": unsaved},
+        status_code=status_code, headers=headers,
+    )

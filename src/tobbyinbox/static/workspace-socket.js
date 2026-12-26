@@ -5,6 +5,16 @@
   let nextId = 0;
   const channels = new Map();
 
+  // The browser does not tell why a WebSocket closed. Ask once whether this browser is still signed in.
+  async function checkSignIn() {
+    try {
+      const response = await fetch("/browser/status", { cache: "no-store" });
+      if (response.status === 401) openSignIn();
+    } catch {
+      // The server is unreachable. The chat reports that and reconnects.
+    }
+  }
+
   function send(frame) {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame));
   }
@@ -50,6 +60,7 @@
         const lost = [...channels.values()];
         channels.clear();
         lost.forEach(target => target.close());
+        checkSignIn();
       };
     }
     return {
@@ -145,6 +156,9 @@
     pending = request;
     try {
       const response = await fetch(url, { ...options, signal: request.signal });
+      if (response.status === 401) {
+        return options.method ? openSignIn() : location.assign(url);
+      }
       const target = new URL(response.url);
       if (!response.headers.get("content-type")?.includes("text/html")) {
         if (!options.method) return location.assign(url);

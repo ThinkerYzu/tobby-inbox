@@ -344,3 +344,37 @@ body {
 }
 
 .document .library-diagram { border-radius: .35rem; }
+
+.sign-in {
+  width: 100%;
+  max-width: 26rem;
+  margin: 0 auto;
+  padding: clamp(1.5rem, 10dvh, 6rem) var(--gutter) 2rem;
+}
+
+.sign-in h1 { margin: 0 0 1.25rem; font-size: 1.5rem; letter-spacing: -.02em; }
+.sign-in form { display: grid; gap: .4rem; }
+.sign-in label { font-weight: 600; }
+.sign-in [role="alert"] { color: #ffad9e; }
+#username-help { margin: 0 0 .9rem; color: var(--muted); font-size: .875rem; }
+
+/* iOS zooms in on fields with text below 16 px. */
+.sign-in :is(input, button) {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: .5rem .75rem;
+  border: 1px solid var(--border);
+  border-radius: .35rem;
+  background: var(--header);
+  color: var(--text);
+  font: inherit;
+  font-size: max(1rem, 16px);
+}
+
+.sign-in button { background: var(--hover); cursor: pointer; font-weight: 600; }
+.sign-in button:hover { border-color: var(--accent); }
+.sign-in button[type="submit"] { margin-top: 1rem; background: var(--accent-surface); color: var(--accent); }
+.token-field { display: flex; gap: .5rem; }
+.token-field button { flex: 0 0 auto; width: auto; }
+.token-field button[aria-pressed="true"] { border-color: var(--accent); }

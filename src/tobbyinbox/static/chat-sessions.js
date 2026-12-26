@@ -89,6 +89,7 @@
       const signal = listRequest.signal;
       try {
         const response = await fetch(sessionsUrl, { cache: "no-store", signal });
+        if (response.status === 401) return openSignIn();
         if (!response.ok) throw new Error("Session listing failed");
         const { sessions } = await response.json();
         if (signal.aborted) return;
@@ -112,6 +113,7 @@
       showStatus("Creating session…");
       try {
         const response = await fetch(sessionsUrl, { method: "POST" });
+        if (response.status === 401) return openSignIn();
         if (!response.ok) throw new Error("Session creation failed");
         const { session } = await response.json();
         if (dialog.open) chooseSession(session);
@@ -145,7 +147,7 @@
       openButton.disabled = false;
 
       const secure = location.protocol === "https:" ? "; Secure" : "";
-      document.cookie = "tobbyinbox_session=" + encodeURIComponent(session) +
+      document.cookie = chatElement.dataset.lastChatCookie + "=" + encodeURIComponent(session) +
         "; Path=/; Max-Age=31536000; SameSite=Strict" + secure;
       if (selected && document.activeElement === document.body) openButton.focus();
     });

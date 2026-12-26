@@ -19,7 +19,8 @@ _log = logging.getLogger(__name__)
 
 CHAT_TOPIC = "inbox"
 MAIN_SESSION = "main"
-SESSION_COOKIE = "tobbyinbox_session"
+# Every instance on a host shared this name. Read it only until the browser has the instance's own cookie.
+OLD_LAST_CHAT_COOKIE = "tobbyinbox_session"
 BROWSER_READY_TIMEOUT = 12
 CODEX_SIGN_IN_MESSAGE = (
     "Codex is not signed in with a ChatGPT account. Quit TobbyInbox, then run it in a terminal "

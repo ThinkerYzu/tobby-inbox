@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · TobbyInbox</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="{{ asset_url('/static/favicon.png') }}">
+  <link rel="stylesheet" href="{{ asset_url('/static/workspace.css') }}">
+  <script src="{{ asset_url('/static/sign-in.js') }}" defer></script>
+</head>
+<body>
+  <main class="sign-in">
+    <h1>Sign in to TobbyInbox</h1>
+    {% if unsaved %}<p role="status">You were signed out, so the form you sent was not saved. Sign in and send it again.</p>{% endif %}
+    {% if error %}<p id="sign-in-error" role="alert">{{ error }}</p>{% endif %}
+    <form method="post" action="/sign-in">
+      <input type="hidden" name="next" value="{{ target }}">
+      <label for="username">Login ID</label>
+      <input id="username" name="username" value="{{ login_id }}" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="username-help" required{% if not login_id %} autofocus{% endif %}>
+      <p id="username-help">This is <code>tobbyinbox</code> unless you chose another one.</p>
+      <label for="password">Access token</label>
+      <div class="token-field">
+        <input id="password" name="password" type="password" autocomplete="current-password"{% if error %} aria-describedby="sign-in-error"{% endif %} required{% if login_id %} autofocus{% endif %}>
+        <button id="show-token" type="button" aria-controls="password" aria-pressed="false" hidden>Show</button>
+      </div>
+      <button type="submit">Sign in</button>
+    </form>
+  </main>
+</body>
+</html>

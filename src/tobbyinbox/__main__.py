@@ -203,6 +203,11 @@ def serve(parser: argparse.ArgumentParser, args: argparse.Namespace, *, generate
         os.environ["TOBBYINBOX_APP_ORIGIN"] = f"http://{origin_host}:{app_port}"
         os.environ["TOBBYINBOX_VIEWER_ORIGIN"] = f"http://{origin_host}:{viewer_port}"
         os.environ["TOBBYINBOX_LOGIN_ID"] = args.login_id
+        # Browser sessions end when the owner sets another token, but not when a new one is generated.
+        if generated_token is not None:
+            os.environ["TOBBYINBOX_ACCESS_TOKEN_GENERATED"] = "1"
+        else:
+            os.environ.pop("TOBBYINBOX_ACCESS_TOKEN_GENERATED", None)
         if args.scheduler is not None:
             os.environ["TOBBYINBOX_SCHEDULER"] = args.scheduler
         if args.form_expiry_minutes is not None:

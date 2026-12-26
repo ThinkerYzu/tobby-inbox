@@ -10,6 +10,7 @@ from r2d2box import SubmitRejected
 
 from tobbyinbox.app import app, chat_config, chat_prompt, viewer
 from tobbyinbox.viewer import ProfileBusy, SharedViewer, ViewerSession
+from tobbyinbox.web_access import SCRIPT
 
 APP_ORIGIN = "http://app.example.test"
 VIEWER_ORIGIN = "http://viewer.example.test"
@@ -45,7 +46,9 @@ def upstream(monkeypatch):
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         base_url = f"http://127.0.0.1:{server.server_port}"
         process = SimpleNamespace(returncode=None)
-        monkeypatch.setattr(viewer, "_session", ViewerSession(process, base_url, "upstream", "relay"))
+        session = ViewerSession(process, base_url, "upstream", "lease")
+        session._tokens[SCRIPT] = "relay"
+        monkeypatch.setattr(viewer, "_session", session)
         thread = Thread(target=server.serve_forever)
         thread.start()
         try:
@@ -178,7 +181,9 @@ async def test_done_releases_viewer_and_link_reopens_live_runtime(origins, upstr
                 assert 'title="TabBraid browser"' in browser_tab.text
                 assert 'id="browser-reminder" hidden' in (await client.get("/")).text
                 assert (await client.get("/browser/status")).json() == {"can_close": False}
-                lease = viewer.shared.session.relay_token
+                lease = viewer.shared.session.lease
+                token = viewer.shared.session.token_for(SCRIPT)
+                assert token != lease and f"token={token}" in browser_tab.text
                 assert (await client.post(
                     link + "/done", data={"lease": lease}, headers={"Origin": VIEWER_ORIGIN},
                 )).status_code == 403
@@ -194,7 +199,7 @@ async def test_done_releases_viewer_and_link_reopens_live_runtime(origins, upstr
                 done = await client.post(link + "/done", data={"lease": lease}, headers={"Origin": APP_ORIGIN})
                 assert done.status_code == 303 and done.headers["Location"] == "/"
                 assert '<a href="/" aria-current="page">Chat' in (await client.get("/")).text
-                assert (await client.get(f"{VIEWER_ORIGIN}/?token={lease}")).status_code == 404
+                assert (await client.get(f"{VIEWER_ORIGIN}/?token={token}")).status_code == 404
                 assert "Reopen browser" in (await client.get(link)).text
                 assert "Reopen shared browser" in (await client.get("/browser")).text
 
@@ -204,19 +209,23 @@ async def test_done_releases_viewer_and_link_reopens_live_runtime(origins, upstr
                 assert await command("agent_end") == {}
                 assert (await client.post(link + "/reopen", headers={"Origin": VIEWER_ORIGIN})).status_code == 403
                 assert (await client.post(link + "/reopen", headers={"Origin": APP_ORIGIN})).status_code == 303
-                assert viewer.shared.session.relay_token != lease
-                assert (await client.get(f"{VIEWER_ORIGIN}/?token={lease}")).status_code == 403
-                assert (await client.get(f"{VIEWER_ORIGIN}/?token={viewer.shared.session.relay_token}")).status_code == 200
+                assert viewer.shared.session.lease != lease
+                assert (await client.get(f"{VIEWER_ORIGIN}/?token={token}")).status_code == 403
+                assert (await client.get(f"{VIEWER_ORIGIN}/?token={viewer.shared.session.token_for(SCRIPT)}")).status_code == 200
 
                 stale = await client.post(link + "/done", data={"lease": lease}, headers={"Origin": APP_ORIGIN})
                 assert stale.status_code == 303 and stale.headers["Location"] == link
                 reopened = await client.post(
-                    link + "/done", data={"lease": viewer.shared.session.relay_token}, headers={"Origin": APP_ORIGIN},
+                    link + "/done", data={"lease": viewer.shared.session.lease}, headers={"Origin": APP_ORIGIN},
                 )
                 assert reopened.status_code == 303 and reopened.headers["Location"] == "/"
                 writer.close()
                 await writer.wait_closed()
                 assert await asyncio.wait_for(reader.read(), 2) == b""
+                # Our own close ends the read, so the server may not have noticed it yet.
+                async with asyncio.timeout(2):
+                    while viewer.shares:
+                        await asyncio.sleep(0.01)
                 assert (await client.get(link)).status_code == 410
         finally:
             writer.close()
@@ -349,7 +358,7 @@ asyncio.run(login())
                 assert viewer.shared is share
             response = await client.post(
                 share.url + "/done", headers={"Origin": APP_ORIGIN},
-                data={"lease": share.session.relay_token, "action": action},
+                data={"lease": share.session.lease, "action": action},
             )
             assert response.status_code == 303
             for _ in range(100):
@@ -470,12 +479,12 @@ async def test_scheduled_page_only_detaches_another_shared_page(owner, tmp_path,
         assert (await client.post(first.url + "/reopen")).status_code == 303
         assert viewer.shared is first and old.closed.is_set() and chat_page.session is None and chat_page.timeout is None
         # The other scheduled page goes back to waiting and can be opened again.
-        stale = first.session.relay_token
+        stale = first.session.lease
         assert (await client.post(second.url + "/reopen")).status_code == 303
         assert viewer.shared is second and viewer.logins == [first, second]
         late = await client.post(first.url + "/done", data={"lease": stale})
         assert late.headers["Location"] == first.url and not first.login_ended
-        done = await client.post(second.url + "/done", data={"lease": second.session.relay_token})
+        done = await client.post(second.url + "/done", data={"lease": second.session.lease})
         assert done.headers["Location"] == "/schedule/notifications" and second.login_done
         assert "This browser step has ended." in (await client.get(second.url)).text
         assert (await client.post(second.url + "/reopen")).status_code == 409

@@ -1,3 +1,8 @@
+// Leave a page whose session has ended and return to it after sign-in.
+function openSignIn() {
+  location.assign("/sign-in?next=" + encodeURIComponent(location.pathname + location.search));
+}
+
 let browserStatusRequest;
 async function refreshBrowserReminder() {
   const reminder = document.getElementById("browser-reminder");
@@ -7,6 +12,7 @@ async function refreshBrowserReminder() {
   browserStatusRequest = request;
   try {
     const response = await fetch("/browser/status", { cache: "no-store", signal: request.signal });
+    if (response.status === 401) return openSignIn();
     if (!response.ok) return;
     const status = await response.json();
     if (!request.signal.aborted) reminder.hidden = !status.can_close;
@@ -23,6 +29,7 @@ setInterval(refreshBrowserReminder, 15000);
 async function refreshUnreadCounts() {
   try {
     const response = await fetch("/schedule/counts", { cache: "no-store" });
+    if (response.status === 401) return openSignIn();
     if (!response.ok) return;
 
     const counts = await response.json();

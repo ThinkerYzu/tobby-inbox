@@ -28,6 +28,7 @@ from websockets.exceptions import WebSocketException
 
 from tobbyinbox.browser import profile_path, tabbraid_command
 from tobbyinbox.mailbox import MAIN_BUSY, PRIVATE_LINE_LIMIT, Mailbox, ScheduledRun, serve_gateway
+from tobbyinbox.web_access import SCRIPT, WebSessions
 
 
 logger = logging.getLogger(__name__)
@@ -106,12 +107,22 @@ class ViewerSession:
     process: asyncio.subprocess.Process | None
     upstream: str
     upstream_token: str
-    relay_token: str
+    # Tells whether Done refers to this viewer session. It gives no access.
+    lease: str
     closed: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
+    _tokens: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
 
     @property
     def headers(self) -> dict[str, str]:
         return {"Origin": self.upstream, "X-Viewer-Token": self.upstream_token}
+
+    def token_for(self, access: str) -> str:
+        """Return the viewer token of a browser session, or of all scripts, creating it when first needed."""
+        return self._tokens.setdefault(access, secrets.token_urlsafe(32))
+
+    def token_access(self, token: str) -> str | None:
+        """Return the access that a viewer token was made for. The browser session may have ended since."""
+        return next((access for access, known in self._tokens.items() if matches(token, known)), None)
 
 
 @dataclass
@@ -501,7 +512,6 @@ API = {
     "/api/navigate", "/api/media-type", "/api/media-events", "/api/webgl",
     "/api/webgl-lost",
 }
-COOKIE = "tobbyinbox_viewer"
 
 
 def matches(supplied: str, expected: str) -> bool:
@@ -511,9 +521,18 @@ def matches(supplied: str, expected: str) -> bool:
 class ViewerGateway:
     """Route the viewer origin separately from the main application."""
 
-    def __init__(self, app: ASGIApp, manager: ViewerManager) -> None:
+    def __init__(self, app: ASGIApp, manager: ViewerManager, sessions: WebSessions) -> None:
         self.app = app
         self.manager = manager
+        self.sessions = sessions
+
+    def cookie_name(self, origins: ViewerOrigins) -> str:
+        return self.sessions.cookie_name("viewer", secure=origins.viewer.startswith("https:"))
+
+    def allows(self, session: ViewerSession, token: str) -> bool:
+        """Whether a viewer token was made for a script or for a browser that is still signed in."""
+        access = session.token_access(token)
+        return access is not None and (access == SCRIPT or self.sessions.active(access))
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket"):
@@ -553,15 +572,15 @@ class ViewerGateway:
             return JSONResponse({"detail": "Viewer unavailable."}, status_code=404)
         opening = request.method == "GET" and path == "/"
         credential = (
-            request.query_params.get("token", "") if opening else request.cookies.get(COOKIE, "")
+            request.query_params.get("token", "") if opening else request.cookies.get(self.cookie_name(origins), "")
         )
         origin = request.headers.get("origin")
         if (
-            not matches(credential, session.relay_token)
+            not self.allows(session, credential)
             or origin not in (None, origins.viewer)
             or (request.method == "POST" and origin != origins.viewer)
             or (path in API and not matches(
-                request.headers.get("x-viewer-token", ""), session.relay_token
+                request.headers.get("x-viewer-token", ""), credential
             ))
         ):
             return JSONResponse({"detail": "Viewer access denied."}, status_code=403)
@@ -638,7 +657,7 @@ class ViewerGateway:
         response = Response(body, upstream.status_code, headers=outgoing)
         if opening:
             response.set_cookie(
-                COOKIE, session.relay_token, httponly=True, samesite="strict",
+                self.cookie_name(origins), credential, httponly=True, samesite="strict",
                 secure=origins.viewer.startswith("https:"),
             )
         return response
@@ -646,13 +665,14 @@ class ViewerGateway:
     async def websocket(self, websocket: WebSocket, origins: ViewerOrigins) -> None:
         session = self.manager.current
         scheme = "https" if websocket.url.scheme == "wss" else "http"
+        credential = websocket.cookies.get(self.cookie_name(origins), "")
         if (
             not session
             or websocket.url.path != "/api/ws"
             or f"{scheme}://{websocket.url.netloc}" != origins.viewer
             or websocket.headers.get("origin") != origins.viewer
-            or not matches(websocket.cookies.get(COOKIE, ""), session.relay_token)
-            or not matches(websocket.query_params.get("token", ""), session.relay_token)
+            or not self.allows(session, credential)
+            or not matches(websocket.query_params.get("token", ""), credential)
         ):
             await websocket.close(code=1008)
             return

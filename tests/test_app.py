@@ -6,7 +6,8 @@ import pytest
 from r2d2box import Turn
 
 from tobbyinbox.app import app, chat, chat_config, chat_prompt
-from tobbyinbox.chat_sessions import SESSION_COOKIE, ChatHost, ChatTranscriptStore
+from tobbyinbox.chat_sessions import ChatHost, ChatTranscriptStore
+from tobbyinbox.web_access import sessions
 
 
 @pytest.fixture
@@ -61,10 +62,8 @@ async def test_custom_login_id_controls_inbox_and_chat_access(client, monkeypatc
     assert (await client.get("/", auth=("tobbyinbox", "test-token"))).status_code == 401
     assert (await client.get("/", auth=("reviewer", "wrong-token"))).status_code == 401
     assert (await client.get("/", auth=("reviewer", "test-token"))).status_code == 200
-    assert (await client.get("/chat/sessions/inbox")).status_code == 200
-
-    monkeypatch.setenv("TOBBYINBOX_LOGIN_ID", "new-reviewer")
-    assert (await client.get("/chat/sessions/inbox")).status_code == 403
+    assert (await client.get("/chat/sessions/inbox", auth=("reviewer", "test-token"))).status_code == 200
+    assert (await client.get("/chat/sessions/inbox", auth=("tobbyinbox", "test-token"))).status_code == 401
 
 
 @pytest.mark.anyio
@@ -86,7 +85,7 @@ async def test_owner_can_open_inbox(client, monkeypatch):
         "/chat/static/r2d2box.js",
     }
     for url in assets:
-        asset = await client.get(url)
+        asset = await client.get(url, auth=("tobbyinbox", "test-token"))
         assert asset.status_code == 200
         assert url.endswith("?v=" + sha256(asset.content).hexdigest()[:16])
 
@@ -104,7 +103,7 @@ async def test_direct_todos_entry_uses_chat_workspace_assets(client, monkeypatch
     auth = ("tobbyinbox", "test-token")
     todos = await client.get("/todos", auth=auth)
     assert todos.status_code == 200
-    assert (await client.get("/chat/static/r2d2box.js")).status_code == 200
+    assert (await client.get("/chat/static/r2d2box.js", auth=auth)).status_code == 200
     chat_page = await client.get("/", auth=auth)
     scripts = r'<script src="([^"]+)"'
     assert re.findall(scripts, todos.text) == re.findall(scripts, chat_page.text)
@@ -112,16 +111,16 @@ async def test_direct_todos_entry_uses_chat_workspace_assets(client, monkeypatch
 
 
 @pytest.mark.anyio
-async def test_chat_assets_and_sessions_require_the_owner_cookie(client, monkeypatch):
+async def test_chat_assets_and_sessions_require_access(client, monkeypatch):
     monkeypatch.setenv("TOBBYINBOX_ACCESS_TOKEN", "test-token")
 
-    assert (await client.get("/chat/static/r2d2box.js")).status_code == 403
-    assert (await client.get("/chat/sessions/inbox")).status_code == 403
+    assert (await client.get("/chat/static/r2d2box.js")).status_code == 401
+    assert (await client.get("/chat/sessions/inbox")).status_code == 401
 
-    home = await client.get("/", auth=("tobbyinbox", "test-token"))
+    client.auth = ("tobbyinbox", "test-token")
+    home = await client.get("/")
     assert "/chat/static/r2d2box.js" in home.text
-    assert "HttpOnly" in home.headers["set-cookie"]
-    assert "SameSite=strict" in home.headers["set-cookie"]
+    assert "set-cookie" not in home.headers
     assert (await client.get("/chat/static/r2d2box.js")).status_code == 200
     sessions = await client.get("/chat/sessions/inbox")
     assert sessions.status_code == 200
@@ -155,7 +154,7 @@ async def test_session_creation_and_remembered_selection(client, monkeypatch, tm
         assert listing["main"].preview == "Existing conversation"
         assert await reloaded.read_turns("inbox", session) == []
 
-        client.cookies.set(SESSION_COOKIE, session)
+        client.cookies.set(sessions.cookie_name("last_chat"), session)
         assert f'data-session="{session}"' in (await client.get("/")).text
         deleted = await client.delete(
             f"/chat/sessions/inbox/{session}", headers={"Origin": "http://testserver"}

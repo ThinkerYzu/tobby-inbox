@@ -238,7 +238,7 @@ def test_first_launch_menu_keeps_numbers_and_lists_supported_backends(monkeypatc
     assert prompts == [f"Agent backend {menu} (default 1): "]
     for answer, agent in (("1", "claude"), ("2", "opencode"), ("3", "codex"), ("Codex", "codex")):
         replies = iter([answer, "1"])
-        monkeypatch.setattr("builtins.input", lambda prompt: next(replies))
+        monkeypatch.setattr("builtins.input", lambda prompt, replies=replies: next(replies))
         assert choose_agent(available) == (agent if agent in available else "claude")
 
 

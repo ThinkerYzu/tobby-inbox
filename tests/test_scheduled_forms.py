@@ -24,7 +24,7 @@ from tobbyinbox.app import app, chat, chat_opening, chat_prompt, viewer
 from tobbyinbox.browser_cache import caches_path
 from tobbyinbox.chat_sessions import CHAT_TOPIC
 from tobbyinbox.form_tools import FormRequests
-from tobbyinbox.mailbox import Mailbox, RequestError, ScheduledRun
+from tobbyinbox.mailbox import RequestError, ScheduledRun
 from tobbyinbox.viewer import ProfileBusy, SharedViewer, ViewerManager
 
 URL = "https://clinic.example/book"

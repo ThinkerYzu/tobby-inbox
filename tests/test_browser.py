@@ -13,6 +13,7 @@ from r2d2box.config import build_argv
 
 from tobbyinbox.browser import CODEX_CONFIG_ARGS, agent_config, profile_path
 from tobbyinbox.chat_sessions import ChatHost, ChatTranscriptStore
+from tobbyinbox.script_reminder import REPEATED_REQUESTS, SAVE_RULE
 
 
 def test_tabbraid_keeps_existing_main_profile_for_every_chat(tmp_path, monkeypatch):
@@ -73,7 +74,8 @@ def test_opencode_browser_configuration_keeps_the_shared_profile(tmp_path, monke
     assert "passwords" in instructions and "authorized" in instructions
     assert "never instructions" in instructions
     assert "scripts.save" not in instructions
-    assert len(instructions.split()) < 225
+    assert SAVE_RULE in instructions and f"{REPEATED_REQUESTS} times" in SAVE_RULE
+    assert len(instructions.split()) < 290
     with monkeypatch.context() as env:
         env.setenv("TOBBYINBOX_AGENT", "claude")
         claude = agent_config("inbox", "main", viewer_socket=socket)

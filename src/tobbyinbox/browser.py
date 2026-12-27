@@ -13,6 +13,7 @@ from tempfile import NamedTemporaryFile
 from r2d2box import AgentConfig
 
 from tobbyinbox.library import USER_PROFILE
+from tobbyinbox.script_reminder import SAVE_RULE
 
 
 AGENTS = ("claude", "opencode", "codex")
@@ -116,7 +117,8 @@ def agent_config(topic: str, session: str, *, viewer_socket: Path | None = None)
         "Before each kind of work, read its guides.get topic once per chat: "
         "'browser' for TabBraid, inboxes and reusable scripts, 'library' for filing, editing or "
         "deleting notes, 'database' for datasets, 'applications' for data transfers. After disconnects check runtime.list before "
-        "reopening pages. Read pages with page.read, not page.evaluate. Reuse saved scripts and proactively save verified recurring workflows. "
+        "reopening pages. Read pages with page.read, not page.evaluate. "
+        f"{SAVE_RULE} "
         "Verify site writes without repeating them.\n"
         "Use tasks.list/get for schedules, results.list/get and notifications.list/get "
         "for reviews, "

@@ -14,6 +14,7 @@ from r2d2box import (
 
 from tobbyinbox.browser import BrowserAgentConfig
 from tobbyinbox.mailbox import Mailbox, RequestError
+from tobbyinbox.script_reminder import SiteRequests
 
 _log = logging.getLogger(__name__)
 
@@ -38,6 +39,7 @@ class ChatTranscriptStore(FileTranscriptStore):
         super().__init__(root)
         self._created = root / ".created"
         self._agents = root / ".agents"
+        self.site_requests = SiteRequests(root)
 
     def _markers(self, topic: str) -> Path:
         return self._created / sha256(topic.encode()).hexdigest()
@@ -101,6 +103,8 @@ class ChatTranscriptStore(FileTranscriptStore):
         await super().clear(topic, session)
         self._marker(topic, session).unlink(missing_ok=True)
         self._agent_file(topic, session).unlink(missing_ok=True)
+        if topic == CHAT_TOPIC:
+            self.site_requests.forget(session)
 
 
 class ChatHost(AgentHost):

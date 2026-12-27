@@ -1,6 +1,7 @@
 """Read-only workflow instructions supplied by the application."""
 
 from tobbyinbox.library import PROFILE_ESSENTIAL_QUESTIONS
+from tobbyinbox.script_reminder import SAVE_RULE
 
 CHAT_GUIDES = {
     "applications": (
@@ -50,10 +51,11 @@ CHAT_GUIDES = {
         "refuses a page that got a script. Before filling in a form you may hand over, look at injected "
         "in page.info. If it is true, call page.clear_history and reload first. Read message details before reporting subjects, requested actions and deadlines. "
         "Follow the user's choice of reading or acting. Perform each authorized write once and "
-        "read back the result. Check scripts.list by origin before rebuilding a workflow. Use "
-        "scripts.run with current arguments when possible. If a script fails, inspect the page "
-        "before updating it. For repeated or expected recurring workflows without a match, verify "
-        "the steps, parameterize changing values, save with scripts.save and tell the user. "
+        "read back the result. "
+        f"{SAVE_RULE} "
+        "scripts.list takes the site's origin. Use scripts.run with current arguments when possible. "
+        "If a script fails, inspect the page before updating it. Before saving with scripts.save, "
+        "verify the steps and make changing values arguments. "
         "Exclude credentials, cookies and user-specific data from script source."
     ),
     "library": (

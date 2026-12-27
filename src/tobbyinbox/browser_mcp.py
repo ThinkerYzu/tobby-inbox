@@ -26,6 +26,7 @@ from tobbyinbox.form_tools import FORM_TOOLS, FormRequests
 from tobbyinbox.live_page import LivePage
 from tobbyinbox.personal_data import state_lease
 from tobbyinbox.library import Library, LibraryNotFound
+from tobbyinbox.script_reminder import ScriptReminder, SiteRequests
 from tobbyinbox.scripts import ScriptRegistry, run_script
 from tobbyinbox.chat_guides import CHAT_GUIDES
 from tobbyinbox.todos import TodoNotFound, TodoStore
@@ -544,8 +545,10 @@ async def serve(
     if forms:
         tools = {**tools, **FORM_TOOLS}
     registry = ScriptRegistry(database)
+    reminder = (ScriptReminder(SiteRequests(database.parent / "chat"), chat_session, registry)
+                if chat_session else None)
     child = StdioServerParameters(command=command, args=await browser_args(command, profile))
-    await serve_child(child, command, profile, database, ready, share, tools, registry, forms)
+    await serve_child(child, command, profile, database, ready, share, tools, registry, forms, reminder)
 
 
 class ChatBrowser:
@@ -610,7 +613,8 @@ class ChatBrowser:
                     self.owner = None
 
 
-async def serve_child(child, command, profile, database, ready, share, tools, registry, forms=None):
+async def serve_child(child, command, profile, database, ready, share, tools, registry, forms=None,
+                      reminder=None):
     async with aclosing(ApplicationRuntime((command,))) as runtime, aclosing(ChatBrowser(child, database.parent)) as browser:
         def browser_refusal():
             return forms.refusal if forms else None
@@ -661,6 +665,8 @@ async def serve_child(child, command, profile, database, ready, share, tools, re
 
         async def dispatch_tool(name, args):
             if name not in tools:
+                if reminder and name == "page.evaluate":
+                    return await reminder.evaluate(browser, args)
                 reply = await browser.call_tool(name, args)
                 return share.filter_reply(name, reply) if share else reply
 
@@ -707,7 +713,7 @@ def main() -> None:
     parser.add_argument("--database", type=Path, required=True)
     parser.add_argument("--ready-file", type=Path)
     parser.add_argument("--viewer-socket", type=Path)
-    parser.add_argument("--chat-session", help="chat whose form requests this gateway posts")
+    parser.add_argument("--chat-session", help="chat this gateway serves, for its form requests and script reminders")
     args = parser.parse_args()
     try:
         asyncio.run(serve(args.tabbraid, args.profile, args.database, args.ready_file, args.viewer_socket,

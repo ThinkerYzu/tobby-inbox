@@ -225,7 +225,9 @@ For a Holder on another device, add `--holder-host` with this computer's address
 
 ## Reuse a browser script
 
-When a web query repeats or you tell the assistant it will recur, it checks for a matching saved script. For a new operation, the assistant can save the reusable steps after the first successful run when it already knows they will be needed again. Otherwise it looks for signs of repetition in the conversation. In another chat, it can run the same script with fresh inputs against the same site origin. The origin includes the scheme, host, and port.
+Before the assistant writes new code for a site, it looks for a saved script that already does the work. When you ask for the same thing the third time in a chat, it saves the steps as a script before it answers, and tells you. "Do again" counts as asking for the same thing. To have a script saved at once, ask for one or say that you will need it again.
+
+TobbyInbox reminds the assistant of this. It counts your requests in each chat for which the assistant ran its own code on a site, and from the third one it adds a note to the result. The count keeps the site and a number, not what you asked for, and is deleted with the chat. In another chat, it can run the same script with fresh inputs against the same site origin. The origin includes the scheme, host, and port.
 
 The assistant discovers saved scripts with `scripts.list`, inspects revisions with `scripts.get`, saves steps with `scripts.save`, and invokes them with `scripts.run`.
 

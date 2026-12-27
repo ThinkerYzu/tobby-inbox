@@ -68,6 +68,8 @@ async def chat_prompt(topic: str, session: str, text: str, context: object) -> s
     await viewer.wait_for_close()
     require_chat_profile(session)
     await chat.host.handoff_profile((topic, session))
+    if topic == CHAT_TOPIC:
+        chat.host.store.site_requests.begin(session)
     return text
 
 

@@ -4,6 +4,8 @@
 
 TobbyInbox is a personal assistant for messages, follow-ups, and scheduled work.
 
+![TobbyInbox demo: the agent browses Reddit and draws a chart, the owner signs in on the shared page, the library, and a scheduled task.](https://raw.githubusercontent.com/ThinkerYzu/tobby-inbox/master/docs/demo.gif)
+
 ## Security status
 
 TobbyInbox is an early prototype for local, single-user testing. The owner signs in with one login ID and access token, and can sign browsers out again. Broader security protections are planned for a future release. Plain HTTP is not encrypted, so it is unsafe on a network you do not trust. Keep the app on loopback or a trusted private network, and use test accounts and data.

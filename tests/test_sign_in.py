@@ -784,7 +784,13 @@ def server_sign_in(client, address, token):
     assert reply.status_code == 303, reply.text
 
 
-def test_two_instances_on_one_host_and_a_script(tmp_path):
+def test_two_instances_on_one_host_and_a_script(tmp_path, monkeypatch):
+    # Opening the chat starts an agent. This one only waits, so the test needs no Claude Code.
+    agent = tmp_path / "bin" / "claude"
+    agent.parent.mkdir()
+    agent.write_text("#!/bin/sh\nexec sleep 60\n")
+    agent.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{agent.parent}{os.pathsep}{os.environ['PATH']}")
     states = [tmp_path / "one", tmp_path / "two"]
     with server(states[0], "token-one") as one, server(states[1], "token-two") as two:
         # A cookie jar ignores ports, as browsers do.

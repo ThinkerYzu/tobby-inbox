@@ -6,6 +6,8 @@ import subprocess
 
 import pytest
 
+from tobbyinbox.web_ui import UI_ROOT
+
 ROOT = Path(__file__).parents[1]
 APP_ID = "io.github.ThinkerYzu.TobbyInbox"
 
@@ -15,7 +17,7 @@ def test_supplied_tabbraid_wheel_is_used_unmodified(tmp_path, version):
     checkout = tmp_path / "checkout"
     shutil.copytree(ROOT / "packaging", checkout / "packaging")
     (checkout / "src/tobbyinbox").mkdir(parents=True)
-    shutil.copy(ROOT / "src/tobbyinbox/__main__.py", checkout / "src/tobbyinbox")
+    shutil.copy(UI_ROOT / "__main__.py", checkout / "src/tobbyinbox")
     wheel = tmp_path / f"tabbraid-{version}-py3-none-linux_x86_64.whl"
     wheel.touch()
 

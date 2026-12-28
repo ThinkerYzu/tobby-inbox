@@ -3,6 +3,7 @@
 import json
 import re
 import struct
+from pathlib import Path
 from urllib.parse import urljoin
 
 import httpx
@@ -101,8 +102,9 @@ async def test_every_page_can_be_added_to_a_home_screen(state):
 
 
 def test_manifest_is_packaged():
-    package_data = (UI_ROOT.parents[1] / "pyproject.toml").read_text()
+    package_data = (Path(__file__).parents[1] / "pyproject.toml").read_text()
     assert '"static/*.webmanifest"' in package_data
+    assert (UI_ROOT / "static/app.webmanifest").is_file()
 
 
 @pytest.mark.parametrize("path, status, message", [

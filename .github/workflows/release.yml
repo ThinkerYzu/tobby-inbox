@@ -103,7 +103,8 @@ jobs:
           test "${#distributions[@]}" -eq 1
           test -f "${distributions[0]}"
           work_dir=$(mktemp -d)
-          cp -R tests "$work_dir/"
+          # Some tests read the Flatpak launcher and build script, and the package list.
+          cp -R tests packaging pyproject.toml "$work_dir/"
           cd "$work_dir"
           python -m venv .venv
           source .venv/bin/activate

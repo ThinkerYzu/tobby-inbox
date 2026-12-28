@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="referrer" content="{{ referrer_policy }}">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+{% include "app_head.html" %}
   <title>{% block title %}TobbyInbox{% endblock %}</title>
-  <link rel="icon" type="image/png" sizes="32x32" href="{{ asset_url('/static/favicon.png') }}">
   <link rel="stylesheet" href="{{ asset_url('/static/workspace.css') }}">
+  <script src="{{ asset_url('/static/app-window.js') }}" defer></script>
   <script src="{{ asset_url('/static/workspace.js') }}" defer></script>
   {% if active_tab == "chat" or workspace_relay %}
     <link rel="stylesheet" href="{{ asset_url('/chat/static/r2d2box.css') }}">
@@ -22,6 +22,7 @@
   <header class="workspace-header">
     <div class="workspace-brand">
       {% if active_tab == "chat" %}<h1>TobbyInbox</h1>{% else %}<a href="/">TobbyInbox</a>{% endif %}
+      {% with can_reload = true %}{% include "app_controls.html" %}{% endwith %}
       <a class="account-link" href="/account"{% if active_tab == "account" %} aria-current="page"{% endif %}>Account</a>
     </div>
     <nav class="workspace-tabs" aria-label="Workspace">

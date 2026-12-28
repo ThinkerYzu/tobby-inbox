@@ -9,9 +9,12 @@ from typing import Annotated
 from urllib.parse import unquote, urlencode, urlsplit
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from r2d2box import AgentConfig, R2D2Box, SubmitRejected
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import HTTPConnection
 from starlette.types import Receive, Scope, Send
 from starlette.websockets import WebSocket
@@ -39,7 +42,7 @@ from tobbyinbox.web_access import (
     page_guesses, remove_session_cookie, require_access, require_configured, return_path, same_origin, session_key,
     sessions, set_session_cookie, wait_message,
 )
-from tobbyinbox.web_ui import UI_ROOT, render_sign_in, render_workspace
+from tobbyinbox.web_ui import UI_ROOT, render_error, render_sign_in, render_workspace
 from tobbyinbox.workspace_socket import PROTOCOL, workspace_socket
 
 logger = logging.getLogger(__name__)
@@ -112,6 +115,35 @@ async def lifespan(application: FastAPI):
 
 
 web_app = FastAPI(title="TobbyInbox", openapi_url=None, lifespan=lifespan)
+
+
+def wants_page(request: Request) -> bool:
+    """Tell a page that a browser opens, or a form it sends, from a script or the workspace's own fetch."""
+    return request.method in ("GET", "HEAD", "POST") and "text/html" in request.headers.get("accept", "")
+
+
+@web_app.exception_handler(StarletteHTTPException)
+async def show_http_error(request: Request, error: StarletteHTTPException) -> Response:
+    # A redirect to the sign-in page is raised as an exception too.
+    if error.status_code < 400 or not wants_page(request):
+        return await http_exception_handler(request, error)
+    message = "There is no such page." if error.detail == "Not Found" else str(error.detail)
+    return render_error(request, message, error.status_code, error.headers)
+
+
+@web_app.exception_handler(RequestValidationError)
+async def show_invalid_form(request: Request, error: RequestValidationError) -> Response:
+    if not wants_page(request):
+        return await request_validation_exception_handler(request, error)
+    return render_error(request, "Something in the address or the form is missing or not valid.", 422)
+
+
+@web_app.exception_handler(Exception)
+async def show_failure(request: Request, error: Exception) -> Response:
+    """Answer an unexpected failure. Starlette still raises it afterwards, so the server logs it."""
+    if not wants_page(request):
+        return PlainTextResponse("Internal Server Error", 500)
+    return render_error(request, "TobbyInbox could not finish this. Its log has the details.", 500)
 
 
 async def require_owner(request: Request) -> None:

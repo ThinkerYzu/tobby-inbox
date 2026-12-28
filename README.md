@@ -133,6 +133,20 @@ curl --user "tobbyinbox:$TOBBYINBOX_ACCESS_TOKEN" http://127.0.0.1:8080/browser/
 
 A request that changes something also needs an `Origin` header with the app's own address, such as `Origin: http://127.0.0.1:8080`. HTTP Basic is ignored if the request looks like it comes from a browser, so do not send a `User-Agent` that starts with `Mozilla/`.
 
+## Add TobbyInbox to your home screen
+
+TobbyInbox can have its own icon and window, like an app. Open it in the browser first, with the address you use every day.
+
+- **iPhone and iPad.** In Safari, choose **Share**, then **Add to Home Screen**. Leave **Open as Web App** on if it is offered. The app has its own sign-in, separate from Safari's, so sign in once more after opening it.
+- **Android.** In Chrome's menu, choose **Add to Home screen**. Over plain HTTP this makes a shortcut that opens in the browser.
+- **Desktop.** On the computer that runs TobbyInbox, open its `http://127.0.0.1` address in Chrome or Edge and choose **Install** in the address bar or menu.
+
+If you run several instances, each one gets its own icon. The icons look the same, so type a different name for each when the phone asks for one.
+
+The window has no browser bars. Use **Back** and **Reload** at the top of the page. Links to other sites open outside the window.
+
+**What plain HTTP does not allow.** Browsers require HTTPS for a real installation on Android or from another computer, for notifications, and for a page of TobbyInbox's own when there is no connection. If the app opens without a connection, close it and open it again later.
+
 ## Install from source
 
 For development, install Git, clone the public repository, and run the tests.

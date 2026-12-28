@@ -11,6 +11,11 @@
   --accent-surface: #23463f;
   --gutter: clamp(.75rem, 3vw, 2rem);
   --workspace-width: 74rem;
+  /* Keep clear of a phone's notch and home bar. Zero elsewhere. */
+  --inset-top: env(safe-area-inset-top, 0px);
+  --inset-bottom: env(safe-area-inset-bottom, 0px);
+  --inset-left: max(var(--gutter), env(safe-area-inset-left, 0px));
+  --inset-right: max(var(--gutter), env(safe-area-inset-right, 0px));
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -26,13 +31,16 @@ body {
 }
 
 .chat-workspace {
-  height: 100dvh;
+  /* app-window.js sets the height that a phone's keyboard leaves. */
+  height: var(--visible-height, 100dvh);
   min-height: 0;
 }
 
 .chat-workspace > .workspace-header { flex-shrink: 0; }
+[data-short] .chat-workspace > .workspace-header { display: none; }
 
 .workspace-header {
+  padding-top: var(--inset-top);
   background: var(--header);
   border-bottom: 1px solid var(--border);
 }
@@ -40,7 +48,7 @@ body {
 .workspace-brand, .workspace-tabs, .workspace-main {
   max-width: var(--workspace-width);
   margin-inline: auto;
-  padding-inline: var(--gutter);
+  padding-inline: var(--inset-left) var(--inset-right);
 }
 
 .workspace-brand { padding-block: .9rem .75rem; }
@@ -71,6 +79,32 @@ body {
 }
 
 .workspace-brand .account-link:is(:hover, [aria-current]) { color: var(--text); }
+
+.app-controls { display: none; }
+
+[data-app-window] .app-controls {
+  display: flex;
+  gap: .5rem;
+}
+
+/* Large enough to touch, without a higher header. */
+.workspace-brand .app-controls { margin: -.5rem 0 -.5rem auto; }
+main > .app-controls { margin-bottom: 1.5rem; }
+
+.app-controls button {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: .4rem .7rem;
+  border: 1px solid var(--border);
+  border-radius: .35rem;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  font: 600 .875rem/1.5 system-ui, sans-serif;
+}
+
+.app-controls button:hover { background: var(--hover); }
+.app-controls button:disabled { opacity: .6; cursor: wait; }
 
 .workspace-tabs {
   display: flex;
@@ -141,15 +175,19 @@ body {
 
 .workspace-tabs a:focus-visible { outline-offset: -4px; }
 
-.workspace-main { width: 100%; padding-block: 1.5rem 2rem; }
+.workspace-main { width: 100%; padding-block: 1.5rem calc(2rem + var(--inset-bottom)); }
 
 .workspace-chat {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  padding-block: clamp(.5rem, 3dvh, 1.5rem) clamp(.5rem, 4dvh, 2rem);
+  padding-block: clamp(.5rem, 3dvh, 1.5rem) max(clamp(.5rem, 4dvh, 2rem), var(--inset-bottom));
 }
+
+/* The keyboard covers the home bar. */
+[data-keyboard] .workspace-chat { padding-bottom: .5rem; }
+[data-short] .workspace-chat { padding-top: max(.5rem, var(--inset-top)); }
 
 #chat {
   flex: 1;
@@ -206,6 +244,7 @@ body {
 
 .editor label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: .35rem;
   margin-block: .5rem .85rem;
 }
@@ -313,8 +352,8 @@ body {
 .chat-panel-header button:disabled, .sessions-dialog button:disabled { opacity: .6; cursor: wait; }
 
 .sessions-dialog {
-  width: min(32rem, calc(100% - 1.5rem));
-  max-height: min(36rem, calc(100% - 1.5rem));
+  width: min(32rem, calc(100% - 1.5rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  max-height: min(36rem, calc(100% - 1.5rem - var(--inset-top) - var(--inset-bottom)));
   padding: 0;
   border: 1px solid var(--border);
   border-radius: .65rem;
@@ -367,7 +406,7 @@ body {
   width: 100%;
   max-width: 26rem;
   margin: 0 auto;
-  padding: clamp(1.5rem, 10dvh, 6rem) var(--gutter) 2rem;
+  padding: calc(clamp(1.5rem, 10dvh, 6rem) + var(--inset-top)) var(--inset-right) calc(2rem + var(--inset-bottom)) var(--inset-left);
 }
 
 .sign-in h1 { margin: 0 0 1.25rem; font-size: 1.5rem; letter-spacing: -.02em; }
@@ -396,3 +435,22 @@ body {
 .token-field { display: flex; gap: .5rem; }
 .token-field button { flex: 0 0 auto; width: auto; }
 .token-field button[aria-pressed="true"] { border-color: var(--accent); }
+
+/* iOS zooms in on fields with text below 16 px and stays there. */
+@media (pointer: coarse) {
+  #chat :is(.r2d2-input, .r2d2-question-free-text) { font-size: 16px; }
+}
+
+/* A phone on its side: leave room for the messages. The tabs scroll sideways instead of wrapping. */
+@media (pointer: coarse) and (max-height: 30rem) {
+  .chat-workspace .workspace-tabs { flex-wrap: nowrap; overflow-x: auto; }
+  .chat-workspace .workspace-tabs a { flex-shrink: 0; }
+  #chat .r2d2-input { height: 3rem; }
+}
+
+/* The narrowest phones: name, Back, Reload and Account in one row. */
+@media (max-width: 23rem) {
+  [data-app-window] .workspace-brand .app-controls { gap: .25rem; }
+  [data-app-window] .workspace-brand .app-controls button { padding-inline: .4rem; }
+  [data-app-window] .workspace-brand .account-link { padding-left: .5rem; }
+}

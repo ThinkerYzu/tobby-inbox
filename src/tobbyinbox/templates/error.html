@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+{% include "app_head.html" %}
+  <title>{{ heading }} · TobbyInbox</title>
+  <link rel="stylesheet" href="{{ asset_url('/static/workspace.css') }}">
+  <script src="{{ asset_url('/static/app-window.js') }}" defer></script>
+</head>
+<body>
+  <main class="sign-in workspace-page">
+    {% include "app_controls.html" %}
+    <h1>{{ heading }}</h1>
+    <p role="alert">{{ message }}</p>
+    <nav aria-label="Continue">
+      {% if can_reload %}<a href="">Try again</a>{% endif %}
+      <a href="/">Open Chat</a>
+    </nav>
+  </main>
+</body>
+</html>

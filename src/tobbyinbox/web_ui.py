@@ -60,3 +60,18 @@ def render_sign_in(
         request, "sign_in.html", {"target": target, "login_id": login_id, "error": error, "unsaved": unsaved},
         status_code=status_code, headers=headers,
     )
+
+
+def render_error(request: Request, message: str, status_code: int, headers: dict | None = None) -> HTMLResponse:
+    """Render a failed page request with links to go on. It needs no access, so `message` must be safe to show."""
+    return templates.TemplateResponse(
+        request, "error.html",
+        {"heading": "Page not found" if status_code == 404 else "This did not work", "message": message,
+         # Repeating a form could do its work twice.
+         "can_reload": request.method in ("GET", "HEAD")},
+        status_code=status_code,
+        headers={
+            **(headers or {}), "Cache-Control": "no-store", "Referrer-Policy": "same-origin",
+            "Content-Security-Policy": "frame-ancestors 'none'",
+        },
+    )

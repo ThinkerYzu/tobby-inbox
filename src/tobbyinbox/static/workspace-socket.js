@@ -185,13 +185,9 @@
       window.dispatchEvent(new Event("tobbyinbox:navigated"));
     } catch (error) {
       if (request.signal.aborted) return;
-      const main = document.querySelector("main");
-      main.querySelector("[data-navigation-error]")?.remove();
-      const message = document.createElement("p");
-      message.dataset.navigationError = "";
-      message.setAttribute("role", "alert");
-      message.textContent = error.message;
-      main.prepend(message);
+      const { UNREACHABLE, showProblem } = window.TobbyInboxWindow;
+      // fetch reports a lost connection as a TypeError, with a text that differs between browsers.
+      showProblem(error instanceof TypeError ? UNREACHABLE : error.message);
     }
   }
 

@@ -176,16 +176,16 @@ Activate TobbyInbox's virtual environment and install the TabBraid binary from P
 
 ```sh
 . .venv/bin/activate
-python -m pip install --only-binary=tabbraid tabbraid==0.1.5
+python -m pip install --only-binary=tabbraid tabbraid==0.1.6
 ```
 
 To check the installation, run `command -v tabbraid`. If you installed from source, run `python -m pytest` in the checkout to include the TabBraid integration tests.
 
-You can also download the Linux wheel from the [TabBraid 0.1.5 release](https://github.com/ThinkerYzu/tabbraid/releases/tag/v0.1.5) and install it from the directory containing the file with `python -m pip install ./tabbraid-0.1.5-py3-none-manylinux_2_39_x86_64.whl`. See the [TabBraid host requirements](https://github.com/ThinkerYzu/tabbraid/blob/master/docs/build.md#build-a-viewer-wheel-for-uvx) for other platforms.
+You can also download the Linux wheel from the [TabBraid 0.1.6 release](https://github.com/ThinkerYzu/tabbraid/releases/tag/v0.1.6) and install it from the directory containing the file with `python -m pip install ./tabbraid-0.1.6-py3-none-manylinux_2_39_x86_64.whl`. See the [TabBraid host requirements](https://github.com/ThinkerYzu/tabbraid/blob/master/docs/build.md#build-a-viewer-wheel-for-uvx) for other platforms.
 
 The app finds `tabbraid` on PATH. To use a custom installation, set `TOBBYINBOX_TABBRAID` to its executable. The tests that need the `tabbraid` command are skipped when it is not on PATH.
 
-A TabBraid newer than 0.1.5 can keep a page visible while the assistant uses it and nobody is viewing it (`--mcp-keep-visible`). TobbyInbox turns this on when TabBraid has it. With 0.1.5, such a page counts as hidden 5 seconds after a navigation and its timers slow down, which can disturb some sites.
+TabBraid 0.1.6 or later keeps a page visible while the assistant uses it and nobody is viewing it (`--mcp-keep-visible`). With 0.1.5, such a page counts as hidden 5 seconds after a navigation and its timers slow down, which can disturb some sites.
 
 <a id="embedded-browser-sign-in"></a>
 
@@ -208,7 +208,7 @@ The assistant can post a request to have a sign-in or a form completed by a Secr
 - **In a temporary browser.** That browser and its files are deleted when the request ends, so the assistant gets only the outcome, not the sign-in.
 - **In the assistant's own browser**, on the page it has open. Afterwards the assistant is signed in there. The browser goes back on another page, without its history, or is closed.
 
-TobbyInbox refuses a page that the assistant ran a script in, because the script could read what the Holder types. The assistant then has to reload it. This check needs a TabBraid newer than 0.1.5.
+TobbyInbox refuses a page that the assistant ran a script in, because the script could read what the Holder types. The assistant then has to reload it. This check needs TabBraid 0.1.6 or later.
 
 The Holder can work through a form of several pages. If it lacks something, such as the time you prefer, it asks the assistant, which answers from what you told it or asks you.
 

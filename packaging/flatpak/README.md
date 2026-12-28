@@ -158,9 +158,9 @@ To test a local TabBraid build, supply its wheel.
 ./packaging/flatpak/build.sh --local-agents --tabbraid-wheel /path/to/tabbraid-WHEEL.whl
 ```
 
-The bundle uses the supplied wheel unmodified. Signed-in application runs need a TabBraid that contains commit `d689e16`, which lets `--browser-origins` use an existing profile named with `--profile`. With an older TabBraid, including the pinned release, these runs stop with an error such as `browser_start_failed` and never open an unrestricted browser.
+The bundle uses the supplied wheel unmodified. Signed-in application runs need TabBraid 0.1.6 or later, which lets `--browser-origins` use an existing profile named with `--profile`. With an older one, these runs stop with an error such as `browser_start_failed` and never open an unrestricted browser.
 
-Keeping a page visible while the assistant uses it needs a TabBraid with `--mcp-keep-visible` (commit `68a716b`). With an older one, including the pinned release, TobbyInbox starts the browser without it.
+Keeping a page visible while the assistant uses it needs TabBraid 0.1.6 or later. With an older one, TobbyInbox starts the browser without it.
 
 To update either Python package, run `python3 packaging/flatpak/resolve-wheels.py TOBBYINBOX_VERSION TABBRAID_VERSION` and save its output as `packaging/flatpak/python-wheels.json`. To update Claude Code, verify the vendor's signed release manifest and update the version and `linux-x64` SHA-256 in the launcher. [Claude Code binary verification](https://code.claude.com/docs/en/setup#binary-integrity-and-code-signing)
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tobbyinbox"
-version = "0.1.6"
+version = "0.1.7"
 description = "A personal assistant for messages, follow-ups, and scheduled work"
 readme = "README.md"
 license = "MIT"
@@ -35,7 +35,7 @@ Issues = "https://github.com/ThinkerYzu/tobby-inbox/issues"
 tobbyinbox-scheduled-run = "tobbyinbox.scheduled_run:main"
 
 [project.optional-dependencies]
-browser = ["tabbraid==0.1.5"]
+browser = ["tabbraid==0.1.6"]
 test = [
     "anyio>=4,<5",
     "pytest>=8,<10",

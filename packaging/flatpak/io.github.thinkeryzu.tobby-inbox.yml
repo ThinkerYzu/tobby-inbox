@@ -24,7 +24,7 @@ modules:
       - >-
         python3 -m pip --python /app/venv/bin/python install
         --no-index --no-build-isolation --find-links=wheels
-        ./ai-crontab ./r2d2box ./agent-proxy ./tobbyinbox tabbraid==0.1.5
+        ./ai-crontab ./r2d2box ./agent-proxy ./tobbyinbox tabbraid==0.1.6
       - python3 -m pip --python /app/venv/bin/python check
       - install -Dm755 launcher.py /app/bin/tobbyinbox-flatpak
       - install -Dm644 tobbyinbox/src/tobbyinbox/__main__.py /app/bin/tobbyinbox_server.py
@@ -59,8 +59,8 @@ modules:
         sha256: 4ca16e0d0534e910cbf4042a11ef3daddce0dc061c6fedb64398e4432c3053cb
         dest: r2d2box
       - type: archive
-        url: https://files.pythonhosted.org/packages/51/8a/200f363f5243ca34e0e1517b0e5ab8d56709e8a22556f530ef1fed415a3e/thinkeryzu_agent_proxy-0.3.4.tar.gz
-        sha256: ff28d16ac18f0e39f21545a612566e8fae255ad53f560263816b05a8f1747aff
+        url: https://files.pythonhosted.org/packages/08/59/0865cbb9e60d0d37657b2559eac642a66bbedd5ee5c32c984a852c1a557f/thinkeryzu_agent_proxy-0.3.5.tar.gz
+        sha256: 816bc8fe5cfa87bd1a02f42da51ecc2071b7700a0e65cd96d6cbd53808a979e4
         dest: agent-proxy
       - type: dir
         path: tobbyinbox
